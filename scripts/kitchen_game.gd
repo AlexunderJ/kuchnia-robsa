@@ -21,6 +21,7 @@ const ING_KEY_HINTS := {
 
 var _sfx: RetroSfx
 var _robs: RobsChef
+var _score_store: ScoreStore
 var _pots: Array[PotStation] = []
 var _ing_buttons: Dictionary = {}
 var _ing_textures: Dictionary = {}
@@ -116,6 +117,10 @@ func _ready() -> void:
 
 	_sfx = RetroSfx.new()
 	add_child(_sfx)
+
+	_score_store = ScoreStore.new()
+	_score_store.load_records()
+	_best_score = _score_store.get_best_score()
 
 	_build_world()
 	_build_ui()
@@ -539,9 +544,9 @@ func _build_ui() -> void:
 	_bonus_banner_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bb_vbox.add_child(_bonus_banner_hint)
 
-	# 7. Full-screen Overlays (Start, Pause, Level Up Crew Comm, Game Over Summary, Recipe Cookbook)
+	# 7. Full-screen Overlays (Start, Pause, Level Up Crew Comm, Game Over Summary, Recipe Cookbook, High Scores)
 	_overlays = GameOverlays.new()
-	_overlays.setup(_ing_textures, _tex_heart_full)
+	_overlays.setup(_ing_textures, _tex_heart_full, _score_store)
 	_overlays.start_requested.connect(_start_new_game)
 	_overlays.resume_level_requested.connect(_resume_after_level_up)
 	_overlays.resume_pause_requested.connect(_resume_from_pause)
@@ -632,6 +637,9 @@ func _on_ingredient_gui_input(ing_id: String, event: InputEvent) -> void:
 func _input(event: InputEvent) -> void:
 	if not _playing:
 		if _overlays.visible and event is InputEventKey and event.pressed and not event.echo:
+			var focused := get_viewport().gui_get_focus_owner()
+			if focused is LineEdit:
+				return
 			if event.keycode == KEY_ESCAPE and _overlays.get_mode() == "pause":
 				_resume_from_pause()
 			elif event.keycode == KEY_SPACE or event.keycode == KEY_ENTER or event.keycode == KEY_KP_ENTER:
@@ -805,8 +813,12 @@ func _show_game_over_overlay() -> void:
 	_set_all_pots_paused(true)
 	_sfx.stop_music()
 	_sfx.set_burning_count(0)
-	_best_score = maxi(_best_score, _score)
-	_overlays.show_game_over(_collect_run_stats(), _cooked_counts, _cooked_order)
+	var stats := _collect_run_stats()
+	var saved_rec := _score_store.add_run(stats)
+	var rank := _score_store.get_rank_of_record(int(saved_rec.get("id", -1)))
+	_best_score = maxi(_best_score, _score_store.get_best_score())
+	stats["best_score"] = _best_score
+	_overlays.show_game_over(stats, _cooked_counts, _cooked_order, saved_rec, rank)
 
 
 func _start_new_game() -> void:

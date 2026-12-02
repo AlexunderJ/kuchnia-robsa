@@ -6,33 +6,42 @@ signal resume_level_requested()
 signal resume_pause_requested()
 signal resume_bonus_requested()
 signal restart_requested()
+signal record_renamed(record_id: int, new_name: String)
 
 const ROBS_CORAL := Color("#f06449")
 const ROBS_CORAL_BORDER := Color("#ff8a6b")
 const GOLD := Color("#ffd43b")
+const SILVER := Color("#cbd5e1")
+const BRONZE := Color("#e08e45")
 
-var _mode: String = "hidden" # hidden | start | pause | level_up | game_over | cookbook
+var _mode: String = "hidden" # hidden | start | pause | level_up | bonus_summary | game_over | cookbook | leaderboard
 var _return_mode: String = "start"
 var _ing_textures: Dictionary = {}
 var _tex_heart_full: Texture2D
 var _tex_robs_win: Texture2D
 var _tex_robs_fail: Texture2D
+var _score_store: ScoreStore
 
 # Full-screen container
 var _bg: ColorRect
 var _margin: MarginContainer
 var _root_vbox: VBoxContainer
 
-# Cached run data so returning from Cookbook restores Game Over / Pause seamlessly
+# Cached run data so returning from Cookbook / Leaderboard restores Game Over / Pause seamlessly
 var _last_summary: Dictionary = {}
 var _last_cooked_counts: Dictionary = {}
 var _last_cooked_order: Array[String] = []
+var _last_record_id: int = -1
+var _last_record_rank: int = 0
 var _cookbook_tab: String = "run" # "run" | "all"
+var _leaderboard_tab: String = "top" # "top" | "history"
+var _editing_leaderboard_id: int = -1
 
 
-func setup(ing_textures: Dictionary, tex_heart_full: Texture2D) -> void:
+func setup(ing_textures: Dictionary, tex_heart_full: Texture2D, score_store: ScoreStore = null) -> void:
 	_ing_textures = ing_textures
 	_tex_heart_full = tex_heart_full
+	_score_store = score_store
 	_tex_robs_win = load("res://assets/sprites/robs_win_3.png")
 	_tex_robs_fail = load("res://assets/sprites/robs_fail_2.png")
 
@@ -46,16 +55,16 @@ func setup(ing_textures: Dictionary, tex_heart_full: Texture2D) -> void:
 
 	_margin = MarginContainer.new()
 	_margin.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_margin.add_theme_constant_override("margin_left", 22)
-	_margin.add_theme_constant_override("margin_right", 22)
-	_margin.add_theme_constant_override("margin_top", 24)
-	_margin.add_theme_constant_override("margin_bottom", 24)
+	_margin.add_theme_constant_override("margin_left", 20)
+	_margin.add_theme_constant_override("margin_right", 20)
+	_margin.add_theme_constant_override("margin_top", 20)
+	_margin.add_theme_constant_override("margin_bottom", 20)
 	add_child(_margin)
 
 	_root_vbox = VBoxContainer.new()
 	_root_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_root_vbox.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_root_vbox.add_theme_constant_override("separation", 14)
+	_root_vbox.add_theme_constant_override("separation", 12)
 	_margin.add_child(_root_vbox)
 
 
@@ -65,6 +74,7 @@ func get_mode() -> String:
 
 func hide_overlay() -> void:
 	_mode = "hidden"
+	_editing_leaderboard_id = -1
 	visible = false
 
 
@@ -86,6 +96,7 @@ func show_start(cooked_counts: Dictionary, cooked_order: Array[String]) -> void:
 	_last_cooked_counts = cooked_counts.duplicate()
 	_last_cooked_order = cooked_order.duplicate()
 	_mode = "start"
+	_editing_leaderboard_id = -1
 	visible = true
 	_clear_content()
 
@@ -94,7 +105,7 @@ func show_start(cooked_counts: Dictionary, cooked_order: Array[String]) -> void:
 	_add_subtitle("KAMBUZ STATKU KOSMICZNEGO ECHO3", Color("#94a3b8"), 14)
 
 	# Robs portrait
-	_add_center_image(_tex_robs_win, Vector2(168, 168))
+	_add_center_image(_tex_robs_win, Vector2(162, 162))
 
 	# Clean framed rules card (flexible space so it never clips!)
 	var info_card := _make_card(Color("#1f2d3d"), Color("#3b526b"), 2, 10)
@@ -106,13 +117,25 @@ func show_start(cooked_counts: Dictionary, cooked_order: Array[String]) -> void:
 	_add_body(scroll, "• Startujesz na 2 palnikach — kolejne odblokujesz po 5, 20, 40, 70 i 100 wydanych daniach.\n• Wybierz garnek i dorzucaj składniki z taśm (dotyk, przeciągnięcie lub klawisze Q/A/Z i P/L/<).\n• Kliknij GOTOWY garnek lub PODAWAJ (Spacja), zanim skończy się czas!\n• Gdy garnek PALI SIĘ — mieszaj kliknięciem albo lej WODĘ.\n• Co 10 nietrafionych składników tracisz serce!", Color("#cbd5e1"), 13, HORIZONTAL_ALIGNMENT_LEFT)
 
 	# Bottom buttons
-	var play_btn := _make_button("ODPAL PALNIKI!", Color("#38a14c"), Color("#184f20"), 22, 66)
+	var play_btn := _make_button("ODPAL PALNIKI!", Color("#38a14c"), Color("#184f20"), 22, 64)
 	play_btn.pressed.connect(func() -> void: start_requested.emit())
 	_root_vbox.add_child(play_btn)
 
-	var book_btn := _make_button("KSIĘGA PRZEPISÓW ECHO3 (%d)" % Recipes.DISHES.size(), Color("#33475e"), Color("#1b2633"), 16, 50)
+	var sub_row := HBoxContainer.new()
+	sub_row.add_theme_constant_override("separation", 10)
+	_root_vbox.add_child(sub_row)
+
+	var total_games := _score_store.get_total_games() if _score_store != null else 0
+	var rec_label := "★ REKORDY (%d)" % total_games if total_games > 0 else "★ REKORDY (TOP 10)"
+	var records_btn := _make_button(rec_label, Color("#2f4966"), GOLD, 14, 50)
+	records_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	records_btn.pressed.connect(func() -> void: show_leaderboard("start", "top"))
+	sub_row.add_child(records_btn)
+
+	var book_btn := _make_button("PRZEPISY (%d)" % Recipes.DISHES.size(), Color("#33475e"), Color("#1b2633"), 14, 50)
+	book_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	book_btn.pressed.connect(func() -> void: show_cookbook("start", "all"))
-	_root_vbox.add_child(book_btn)
+	sub_row.add_child(book_btn)
 
 
 func show_pause(stats: Dictionary, cooked_counts: Dictionary, cooked_order: Array[String]) -> void:
@@ -120,13 +143,14 @@ func show_pause(stats: Dictionary, cooked_counts: Dictionary, cooked_order: Arra
 	_last_cooked_counts = cooked_counts.duplicate()
 	_last_cooked_order = cooked_order.duplicate()
 	_mode = "pause"
+	_editing_leaderboard_id = -1
 	visible = true
 	_clear_content()
 
 	_add_title("PAUZA", GOLD, 34)
 	_add_subtitle("PALNIKI WSTRZYMANE • STATEK ECHO3", Color("#94a3b8"), 14)
 
-	_add_center_image(_tex_robs_win, Vector2(132, 132))
+	_add_center_image(_tex_robs_win, Vector2(128, 128))
 
 	# Current run stats card
 	var card := _make_card(Color("#1f2d3d"), Color("#3b526b"), 2, 10)
@@ -140,13 +164,23 @@ func show_pause(stats: Dictionary, cooked_counts: Dictionary, cooked_order: Arra
 	_add_stat_row(box, "SPALONE GARNKI", "%d" % int(stats.get("pots_burnt", 0)), Color("#ff8787"), 16)
 	_add_stat_row(box, "NIETRAFIONE SKŁADNIKI", "%d" % int(stats.get("wrong_ingredients", 0)), Color("#cbd5e1"), 16)
 
-	var resume_btn := _make_button("WZNÓW GRĘ", Color("#38a14c"), Color("#184f20"), 22, 64)
+	var resume_btn := _make_button("WZNÓW GRĘ", Color("#38a14c"), Color("#184f20"), 22, 62)
 	resume_btn.pressed.connect(func() -> void: resume_pause_requested.emit())
 	_root_vbox.add_child(resume_btn)
 
-	var book_btn := _make_button("PRZEJRZYJ DANIA I PRZEPISY (%d)" % _last_cooked_order.size(), Color("#33475e"), Color("#1b2633"), 16, 52)
+	var sub_row := HBoxContainer.new()
+	sub_row.add_theme_constant_override("separation", 10)
+	_root_vbox.add_child(sub_row)
+
+	var records_btn := _make_button("★ TABELA REKORDÓW", Color("#2f4966"), GOLD, 14, 50)
+	records_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	records_btn.pressed.connect(func() -> void: show_leaderboard("pause", "top"))
+	sub_row.add_child(records_btn)
+
+	var book_btn := _make_button("PRZEPISY (%d)" % _last_cooked_order.size(), Color("#33475e"), Color("#1b2633"), 14, 50)
+	book_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	book_btn.pressed.connect(func() -> void: show_cookbook("pause", "run" if not _last_cooked_order.is_empty() else "all"))
-	_root_vbox.add_child(book_btn)
+	sub_row.add_child(book_btn)
 
 	var restart_btn := _make_button("ZACZNIJ OD NOWA", Color("#9c4221"), Color("#521d0c"), 16, 48)
 	restart_btn.pressed.connect(func() -> void: restart_requested.emit())
@@ -155,6 +189,7 @@ func show_pause(stats: Dictionary, cooked_counts: Dictionary, cooked_order: Arra
 
 func show_level_up(level: int, burners: int, deadline_sec: int, dishes_served: int, score: int, crew: Dictionary, unlock_summary: String) -> void:
 	_mode = "level_up"
+	_editing_leaderboard_id = -1
 	visible = true
 	_clear_content()
 
@@ -196,6 +231,7 @@ func show_level_up(level: int, burners: int, deadline_sec: int, dishes_served: i
 
 func show_bonus_summary(completed_all: bool, dishes_done: int, bonus_points: int, total_score: int) -> void:
 	_mode = "bonus_summary"
+	_editing_leaderboard_id = -1
 	visible = true
 	_clear_content()
 
@@ -249,75 +285,481 @@ func show_bonus_summary(completed_all: bool, dishes_done: int, bonus_points: int
 	_root_vbox.add_child(back_btn)
 
 
-func show_game_over(stats: Dictionary, cooked_counts: Dictionary, cooked_order: Array[String]) -> void:
+func show_game_over(stats: Dictionary, cooked_counts: Dictionary, cooked_order: Array[String], record: Dictionary = {}, rank: int = 0) -> void:
 	_last_summary = stats.duplicate(true)
 	_last_cooked_counts = cooked_counts.duplicate()
 	_last_cooked_order = cooked_order.duplicate()
+	if not record.is_empty():
+		_last_record_id = int(record.get("id", -1))
+	if rank > 0:
+		_last_record_rank = rank
 	_mode = "game_over"
+	_editing_leaderboard_id = -1
 	visible = true
 	_clear_content()
 
-	_add_title("KONIEC ZMIANY!", Color("#ff6b6b"), 30)
-	_add_subtitle("ZAŁOGA ECHO3 DZWONI PO GAŚNICĘ!", Color("#cbd5e1"), 13)
+	var cur_rec := record
+	if cur_rec.is_empty() and _last_record_id > 0 and _score_store != null:
+		cur_rec = _score_store.get_record_by_id(_last_record_id)
+	var cur_rank := _last_record_rank
+	if cur_rank <= 0 and _last_record_id > 0 and _score_store != null:
+		cur_rank = _score_store.get_rank_of_record(_last_record_id)
+		_last_record_rank = cur_rank
 
-	_add_center_image(_tex_robs_fail, Vector2(118, 118))
+	_add_title("KONIEC ZMIANY!", Color("#ff6b6b"), 28)
+	_add_subtitle("ZAŁOGA ECHO3 DZWONI PO GAŚNICĘ!", Color("#cbd5e1"), 12)
 
-	# HERO CORAL SCORE CARD (larger, bold, emphasized in Robs' coral color!)
-	var score_card := _make_card(Color("#271d24"), ROBS_CORAL, 3, 12)
+	_add_center_image(_tex_robs_fail, Vector2(92, 92))
+
+	# HERO CORAL SCORE CARD
+	var is_top10 := cur_rank >= 1 and cur_rank <= ScoreStore.TOP_LIMIT
+	var score_card := _make_card(Color("#271d24"), GOLD if cur_rank == 1 else ROBS_CORAL, 3, 12)
 	_root_vbox.add_child(score_card)
-	var sbox := _add_card_vbox(score_card, 4)
+	var sbox := _add_card_vbox(score_card, 3)
 
 	var sc_cap := Label.new()
 	sc_cap.text = "OSTATECZNY WYNIK"
 	sc_cap.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	sc_cap.add_theme_font_size_override("font_size", 13)
+	sc_cap.add_theme_font_size_override("font_size", 12)
 	sc_cap.add_theme_color_override("font_color", Color("#fca5a5"))
 	sbox.add_child(sc_cap)
 
 	var sc_big := Label.new()
 	sc_big.text = "%d PKT" % int(stats.get("score", 0))
 	sc_big.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	sc_big.add_theme_font_size_override("font_size", 46)
-	sc_big.add_theme_color_override("font_color", ROBS_CORAL)
+	sc_big.add_theme_font_size_override("font_size", 42)
+	sc_big.add_theme_color_override("font_color", GOLD if cur_rank == 1 else ROBS_CORAL)
 	sc_big.add_theme_color_override("font_outline_color", Color("#140d10"))
 	sc_big.add_theme_constant_override("outline_size", 6)
 	sbox.add_child(sc_big)
 
 	var sc_best := Label.new()
-	sc_best.text = "NAJLEPSZY REKORD: %d PKT" % int(stats.get("best_score", 0))
+	if cur_rank == 1:
+		sc_best.text = "★ NOWY REKORD #1 W TABELI! ★"
+		sc_best.add_theme_color_override("font_color", GOLD)
+	elif is_top10:
+		sc_best.text = "★ NOWY WYNIK W TOP 10 (#%d) • REKORD: %d PKT ★" % [cur_rank, int(stats.get("best_score", 0))]
+		sc_best.add_theme_color_override("font_color", GOLD)
+	else:
+		var suffix := " • MIEJSCE #%d" % cur_rank if cur_rank > 0 else ""
+		sc_best.text = "NAJLEPSZY REKORD: %d PKT%s" % [int(stats.get("best_score", 0)), suffix]
+		sc_best.add_theme_color_override("font_color", Color("#fde68a"))
 	sc_best.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	sc_best.add_theme_font_size_override("font_size", 14)
-	sc_best.add_theme_color_override("font_color", GOLD)
+	sc_best.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	sc_best.add_theme_font_size_override("font_size", 13)
 	sbox.add_child(sc_best)
+
+	# RECORD NAMING CARD (optional custom name; defaults to current date!)
+	if not cur_rec.is_empty() and _score_store != null:
+		_add_game_over_rename_card(cur_rec, is_top10)
 
 	# Detailed full-stats card (all parameters!)
 	var stats_card := _make_card(Color("#1f2d3d"), Color("#3b526b"), 2, 10)
 	stats_card.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_root_vbox.add_child(stats_card)
-	var st_scroll := _add_scroll_vbox(stats_card, 8)
+	var st_scroll := _add_scroll_vbox(stats_card, 6)
 
-	_add_stat_row(st_scroll, "OSIĄGNIĘTY POZIOM", "Poziom %d" % int(stats.get("level", 1)), GOLD, 16)
-	_add_stat_row(st_scroll, "WYDANE DANIA", "%d" % int(stats.get("dishes_served", 0)), Color("#63e6be"), 16)
-	_add_stat_row(st_scroll, "SERDUSZKA ZDOBYTE (+)", "+%d" % int(stats.get("hearts_gained", 0)), Color("#69db7c"), 17)
-	_add_stat_row(st_scroll, "SERDUSZKA STRACONE (-)", "-%d" % int(stats.get("hearts_lost", 0)), Color("#ff6b6b"), 17)
-	_add_stat_row(st_scroll, "SPALONE GARNKI", "%d" % int(stats.get("pots_burnt", 0)), Color("#ffa94d"), 17)
-	_add_stat_row(st_scroll, "NIETRAFIONE SKŁADNIKI", "%d" % int(stats.get("wrong_ingredients", 0)), Color("#e2e8f0"), 16)
+	_add_stat_row(st_scroll, "OSIĄGNIĘTY POZIOM", "Poziom %d" % int(stats.get("level", 1)), GOLD, 15)
+	_add_stat_row(st_scroll, "WYDANE DANIA", "%d" % int(stats.get("dishes_served", 0)), Color("#63e6be"), 15)
+	_add_stat_row(st_scroll, "SERDUSZKA ZDOBYTE (+)", "+%d" % int(stats.get("hearts_gained", 0)), Color("#69db7c"), 16)
+	_add_stat_row(st_scroll, "SERDUSZKA STRACONE (-)", "-%d" % int(stats.get("hearts_lost", 0)), Color("#ff6b6b"), 16)
+	_add_stat_row(st_scroll, "SPALONE GARNKI", "%d" % int(stats.get("pots_burnt", 0)), Color("#ffa94d"), 16)
+	_add_stat_row(st_scroll, "NIETRAFIONE SKŁADNIKI", "%d" % int(stats.get("wrong_ingredients", 0)), Color("#e2e8f0"), 15)
 
 	# Bottom buttons (guaranteed never overlapped by text!)
-	var cooked_unique := _last_cooked_order.size()
-	var list_btn := _make_button("LISTA WYKONANYCH DAŃ I PRZEPISY (%d)" % cooked_unique, Color("#2f4966"), GOLD, 15, 54)
-	list_btn.pressed.connect(func() -> void: show_cookbook("game_over", "run" if cooked_unique > 0 else "all"))
-	_root_vbox.add_child(list_btn)
+	var action_row := HBoxContainer.new()
+	action_row.add_theme_constant_override("separation", 10)
+	_root_vbox.add_child(action_row)
 
-	var retry_btn := _make_button("GOTUJ PONOWNIE!", Color("#38a14c"), Color("#184f20"), 22, 64)
+	var records_btn := _make_button("★ TABELA REKORDÓW", Color("#2f4966"), GOLD, 14, 50)
+	records_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	records_btn.pressed.connect(func() -> void: show_leaderboard("game_over", "top"))
+	action_row.add_child(records_btn)
+
+	var cooked_unique := _last_cooked_order.size()
+	var list_btn := _make_button("DANIA I PRZEPISY (%d)" % cooked_unique, Color("#33475e"), Color("#1b2633"), 13, 50)
+	list_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	list_btn.pressed.connect(func() -> void: show_cookbook("game_over", "run" if cooked_unique > 0 else "all"))
+	action_row.add_child(list_btn)
+
+	var retry_btn := _make_button("GOTUJ PONOWNIE!", Color("#38a14c"), Color("#184f20"), 21, 60)
 	retry_btn.pressed.connect(func() -> void: restart_requested.emit())
 	_root_vbox.add_child(retry_btn)
+
+
+func _add_game_over_rename_card(rec: Dictionary, is_top10: bool) -> void:
+	var rec_id := int(rec.get("id", -1))
+	var rec_date := str(rec.get("date", ""))
+	var custom_name := str(rec.get("name", ""))
+	var display_name := ScoreStore.get_display_name(rec)
+
+	var card := _make_card(
+		Color("#212f42") if is_top10 else Color("#1c2736"),
+		GOLD if is_top10 else Color("#4a627d"),
+		2,
+		10
+	)
+	_root_vbox.add_child(card)
+	var box := _add_card_vbox(card, 6)
+
+	var cap_row := HBoxContainer.new()
+	box.add_child(cap_row)
+
+	var cap := Label.new()
+	cap.text = "NAZWA REKORDU (BEZ NAZWY = DATA)" if is_top10 else "NAZWA GRY W HISTORII (BEZ NAZWY = DATA)"
+	cap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cap.add_theme_font_size_override("font_size", 11)
+	cap.add_theme_color_override("font_color", GOLD if is_top10 else Color("#94a3b8"))
+	cap_row.add_child(cap)
+
+	var status_lbl := Label.new()
+	status_lbl.text = "ZAPISANO"
+	status_lbl.add_theme_font_size_override("font_size", 11)
+	status_lbl.add_theme_color_override("font_color", Color("#69db7c"))
+	cap_row.add_child(status_lbl)
+
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	box.add_child(row)
+
+	if OS.has_feature("web"):
+		# On mobile & web browsers, window.prompt opens the native phone keyboard reliably with Polish letters!
+		var name_btn := Button.new()
+		name_btn.text = display_name
+		name_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		name_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		name_btn.custom_minimum_size = Vector2(0, 40)
+		name_btn.focus_mode = Control.FOCUS_NONE
+		name_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		name_btn.add_theme_font_size_override("font_size", 14)
+		name_btn.add_theme_color_override("font_color", Color("#ffffff") if custom_name != "" else Color("#cbd5e1"))
+		var nb_sb := _make_box(Color("#121a24"), Color("#4a627d"), 2, 8)
+		nb_sb.content_margin_left = 10
+		nb_sb.content_margin_right = 10
+		name_btn.add_theme_stylebox_override("normal", nb_sb)
+		name_btn.add_theme_stylebox_override("hover", nb_sb)
+		name_btn.add_theme_stylebox_override("pressed", nb_sb)
+		row.add_child(name_btn)
+
+		var edit_btn := _make_button("ZMIEŃ NAZWĘ", ROBS_CORAL, Color("#7c2d12"), 13, 40)
+		edit_btn.size_flags_horizontal = Control.SIZE_SHRINK_END
+		edit_btn.custom_minimum_size = Vector2(126, 40)
+		row.add_child(edit_btn)
+
+		var open_web_prompt := func() -> void:
+			var fresh := _score_store.get_record_by_id(rec_id)
+			var cur_val := str(fresh.get("name", ""))
+			var prompted := _prompt_web_record_name(cur_val, rec_date)
+			if prompted["confirmed"]:
+				var updated := _score_store.rename_record(rec_id, str(prompted["value"]))
+				if not updated.is_empty():
+					var disp := ScoreStore.get_display_name(updated)
+					name_btn.text = disp
+					name_btn.add_theme_color_override("font_color", Color("#ffffff") if ScoreStore.has_custom_name(updated) else Color("#cbd5e1"))
+					status_lbl.text = "ZMIENIONO!"
+					status_lbl.add_theme_color_override("font_color", GOLD)
+					record_renamed.emit(rec_id, disp)
+
+		name_btn.pressed.connect(open_web_prompt)
+		edit_btn.pressed.connect(open_web_prompt)
+	else:
+		# On desktop native, inline LineEdit with instant Enter/Save/blur persistence
+		var edit := LineEdit.new()
+		edit.text = custom_name
+		edit.placeholder_text = rec_date
+		edit.max_length = ScoreStore.MAX_NAME_LEN
+		edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		edit.custom_minimum_size = Vector2(0, 40)
+		edit.add_theme_font_size_override("font_size", 14)
+		edit.add_theme_color_override("font_color", Color("#ffffff"))
+		edit.add_theme_color_override("font_placeholder_color", Color("#94a3b8"))
+		var le_sb := _make_box(Color("#121a24"), Color("#4a627d"), 2, 8)
+		le_sb.content_margin_left = 10
+		le_sb.content_margin_right = 10
+		var le_focus := _make_box(Color("#121a24"), GOLD, 2, 8)
+		le_focus.content_margin_left = 10
+		le_focus.content_margin_right = 10
+		edit.add_theme_stylebox_override("normal", le_sb)
+		edit.add_theme_stylebox_override("focus", le_focus)
+		row.add_child(edit)
+
+		var save_btn := _make_button("ZAPISZ", ROBS_CORAL, Color("#7c2d12"), 13, 40)
+		save_btn.size_flags_horizontal = Control.SIZE_SHRINK_END
+		save_btn.custom_minimum_size = Vector2(88, 40)
+		row.add_child(save_btn)
+
+		var commit_name := func() -> void:
+			var updated := _score_store.rename_record(rec_id, edit.text)
+			if not updated.is_empty():
+				var disp := ScoreStore.get_display_name(updated)
+				edit.text = str(updated.get("name", ""))
+				status_lbl.text = "ZAPISANO!"
+				status_lbl.add_theme_color_override("font_color", GOLD)
+				edit.release_focus()
+				record_renamed.emit(rec_id, disp)
+
+		save_btn.pressed.connect(commit_name)
+		edit.text_submitted.connect(func(_t: String) -> void: commit_name.call())
+		edit.focus_exited.connect(func() -> void:
+			var updated := _score_store.rename_record(rec_id, edit.text)
+			if not updated.is_empty():
+				record_renamed.emit(rec_id, ScoreStore.get_display_name(updated))
+		)
+
+
+func show_leaderboard(return_to: String, tab: String = "top") -> void:
+	_return_mode = return_to
+	_leaderboard_tab = tab
+	_mode = "leaderboard"
+	visible = true
+	_clear_content()
+
+	var total_games := _score_store.get_total_games() if _score_store != null else 0
+	var best_score := _score_store.get_best_score() if _score_store != null else 0
+
+	_add_title("★ TABELA REKORDÓW ★", GOLD, 26)
+	_add_subtitle("ZAPAMIĘTANE GRY: %d • NAJLEPSZY WYNIK: %d PKT" % [total_games, best_score], Color("#94a3b8"), 13)
+
+	# Tab switcher: TOP 10 REKORDÓW vs WSZYSTKIE GRY
+	var tabs := HBoxContainer.new()
+	tabs.add_theme_constant_override("separation", 10)
+	_root_vbox.add_child(tabs)
+
+	var top_tab_btn := _make_button(
+		"★ TOP 10 REKORDÓW",
+		ROBS_CORAL if _leaderboard_tab == "top" else Color("#28384a"),
+		GOLD if _leaderboard_tab == "top" else Color("#1b2633"),
+		13, 44
+	)
+	top_tab_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top_tab_btn.pressed.connect(func() -> void:
+		_editing_leaderboard_id = -1
+		show_leaderboard(_return_mode, "top")
+	)
+	tabs.add_child(top_tab_btn)
+
+	var hist_tab_btn := _make_button(
+		"WSZYSTKIE GRY (%d)" % total_games,
+		ROBS_CORAL if _leaderboard_tab == "history" else Color("#28384a"),
+		GOLD if _leaderboard_tab == "history" else Color("#1b2633"),
+		13, 44
+	)
+	hist_tab_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hist_tab_btn.pressed.connect(func() -> void:
+		_editing_leaderboard_id = -1
+		show_leaderboard(_return_mode, "history")
+	)
+	tabs.add_child(hist_tab_btn)
+
+	# Scrollable records list
+	var list_panel := _make_card(Color("#192431"), Color("#33475e"), 2, 10)
+	list_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_root_vbox.add_child(list_panel)
+
+	var list_vbox := _add_scroll_vbox(list_panel, 10)
+
+	var items: Array[Dictionary] = []
+	if _score_store != null:
+		if _leaderboard_tab == "top":
+			items = _score_store.get_top_records(ScoreStore.TOP_LIMIT)
+		else:
+			items = _score_store.get_recent_records(200)
+
+	if items.is_empty():
+		_add_body(list_vbox, "Brak zapisanych gier na tym urządzeniu.\nZakończ pierwszą zmianę w kuchni Robsa — każda gra jest zapamiętywana automatycznie, a 10 najlepszych wyników trafia tutaj!", Color("#cbd5e1"), 15, HORIZONTAL_ALIGNMENT_CENTER)
+	else:
+		for rec in items:
+			_add_leaderboard_card(list_vbox, rec)
+
+	var back_btn := _make_button("← POWRÓT", Color("#475b70"), Color("#1b2633"), 18, 54)
+	back_btn.pressed.connect(_on_subscreen_back)
+	_root_vbox.add_child(back_btn)
+
+
+func _add_leaderboard_card(parent: VBoxContainer, rec: Dictionary) -> void:
+	var rec_id := int(rec.get("id", -1))
+	var rank := int(rec.get("rank", 0))
+	var is_current := rec_id == _last_record_id and _return_mode == "game_over"
+	var display_name := ScoreStore.get_display_name(rec)
+	var has_custom := ScoreStore.has_custom_name(rec)
+	var rec_date := str(rec.get("date", ""))
+
+	var bg := Color("#1f2d3d")
+	var border := Color("#3b526b")
+	var rank_col := Color("#94a3b8")
+	var border_w := 2
+
+	if rank == 1:
+		bg = Color("#2a2417")
+		border = GOLD
+		rank_col = GOLD
+		border_w = 3
+	elif rank == 2:
+		bg = Color("#212b38")
+		border = SILVER
+		rank_col = SILVER
+		border_w = 2
+	elif rank == 3:
+		bg = Color("#27201a")
+		border = BRONZE
+		rank_col = BRONZE
+		border_w = 2
+
+	if is_current:
+		border = ROBS_CORAL if rank != 1 else GOLD
+		border_w = 3
+
+	var card := _make_card(bg, border, border_w, 10)
+	parent.add_child(card)
+	var vbox := _add_card_vbox(card, 6)
+
+	# Top row: Rank + Name (+ optional date below) + Score + Rename button
+	var top := HBoxContainer.new()
+	top.add_theme_constant_override("separation", 8)
+	vbox.add_child(top)
+
+	var rank_lbl := Label.new()
+	rank_lbl.text = "#%d" % rank if rank > 0 else "—"
+	rank_lbl.custom_minimum_size = Vector2(34, 0)
+	rank_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	rank_lbl.add_theme_font_size_override("font_size", 18 if rank <= 3 else 15)
+	rank_lbl.add_theme_color_override("font_color", rank_col)
+	top.add_child(rank_lbl)
+
+	var title_col := VBoxContainer.new()
+	title_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title_col.add_theme_constant_override("separation", 1)
+	top.add_child(title_col)
+
+	var name_lbl := Label.new()
+	name_lbl.text = display_name + ("  [NOWY]" if is_current else "")
+	name_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	name_lbl.add_theme_font_size_override("font_size", 14)
+	name_lbl.add_theme_color_override("font_color", GOLD if rank == 1 else Color("#f8fafc"))
+	title_col.add_child(name_lbl)
+
+	if has_custom:
+		var date_lbl := Label.new()
+		date_lbl.text = rec_date
+		date_lbl.add_theme_font_size_override("font_size", 11)
+		date_lbl.add_theme_color_override("font_color", Color("#94a3b8"))
+		title_col.add_child(date_lbl)
+
+	var score_lbl := Label.new()
+	score_lbl.text = "%d PKT" % int(rec.get("score", 0))
+	score_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	score_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	score_lbl.add_theme_font_size_override("font_size", 17)
+	score_lbl.add_theme_color_override("font_color", GOLD if rank == 1 else ROBS_CORAL)
+	top.add_child(score_lbl)
+
+	var edit_btn := _make_button("ZMIEŃ", Color("#33475e"), Color("#1b2633"), 11, 28)
+	edit_btn.size_flags_horizontal = Control.SIZE_SHRINK_END
+	edit_btn.custom_minimum_size = Vector2(56, 28)
+	edit_btn.pressed.connect(func() -> void: _on_leaderboard_rename_pressed(rec_id, str(rec.get("name", "")), rec_date))
+	top.add_child(edit_btn)
+
+	# Inline editor for desktop when editing this specific card
+	if not OS.has_feature("web") and _editing_leaderboard_id == rec_id:
+		var edit_row := HBoxContainer.new()
+		edit_row.add_theme_constant_override("separation", 6)
+		vbox.add_child(edit_row)
+
+		var le := LineEdit.new()
+		le.text = str(rec.get("name", ""))
+		le.placeholder_text = rec_date
+		le.max_length = ScoreStore.MAX_NAME_LEN
+		le.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		le.custom_minimum_size = Vector2(0, 34)
+		le.add_theme_font_size_override("font_size", 13)
+		le.add_theme_color_override("font_color", Color("#ffffff"))
+		le.add_theme_color_override("font_placeholder_color", Color("#94a3b8"))
+		var sb := _make_box(Color("#121a24"), GOLD, 2, 6)
+		sb.content_margin_left = 8
+		sb.content_margin_right = 8
+		le.add_theme_stylebox_override("normal", sb)
+		le.add_theme_stylebox_override("focus", sb)
+		edit_row.add_child(le)
+
+		var ok_btn := _make_button("OK", Color("#38a14c"), Color("#184f20"), 12, 34)
+		ok_btn.size_flags_horizontal = Control.SIZE_SHRINK_END
+		ok_btn.custom_minimum_size = Vector2(54, 34)
+		edit_row.add_child(ok_btn)
+
+		var apply_edit := func() -> void:
+			if _score_store != null:
+				var updated := _score_store.rename_record(rec_id, le.text)
+				if not updated.is_empty():
+					record_renamed.emit(rec_id, ScoreStore.get_display_name(updated))
+			_editing_leaderboard_id = -1
+			show_leaderboard(_return_mode, _leaderboard_tab)
+
+		ok_btn.pressed.connect(apply_edit)
+		le.text_submitted.connect(func(_t: String) -> void: apply_edit.call())
+		le.call_deferred("grab_focus")
+
+	# Thin divider
+	var sep := ColorRect.new()
+	sep.custom_minimum_size = Vector2(0, 1)
+	sep.color = Color(1, 1, 1, 0.1)
+	vbox.add_child(sep)
+
+	# Full Game Over parameters grid (2 compact rows — every stat preserved!)
+	var row1 := HBoxContainer.new()
+	row1.add_theme_constant_override("separation", 6)
+	vbox.add_child(row1)
+	_add_mini_stat(row1, "POZIOM: %d" % int(rec.get("level", 1)), GOLD)
+	_add_mini_stat(row1, "DANIA: %d" % int(rec.get("dishes_served", 0)), Color("#63e6be"))
+	_add_mini_stat(row1, "SERCA: +%d / -%d" % [int(rec.get("hearts_gained", 0)), int(rec.get("hearts_lost", 0))], Color("#69db7c"))
+
+	var row2 := HBoxContainer.new()
+	row2.add_theme_constant_override("separation", 6)
+	vbox.add_child(row2)
+	_add_mini_stat(row2, "SPALONE GARNKI: %d" % int(rec.get("pots_burnt", 0)), Color("#ffa94d"))
+	_add_mini_stat(row2, "NIETRAFIONE SKŁ.: %d" % int(rec.get("wrong_ingredients", 0)), Color("#cbd5e1"))
+
+
+func _add_mini_stat(parent: HBoxContainer, text: String, col: Color) -> void:
+	var lbl := Label.new()
+	lbl.text = text
+	lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lbl.add_theme_font_size_override("font_size", 12)
+	lbl.add_theme_color_override("font_color", col)
+	parent.add_child(lbl)
+
+
+func _on_leaderboard_rename_pressed(rec_id: int, current_custom: String, rec_date: String) -> void:
+	if _score_store == null:
+		return
+	if OS.has_feature("web"):
+		var prompted := _prompt_web_record_name(current_custom, rec_date)
+		if prompted["confirmed"]:
+			var updated := _score_store.rename_record(rec_id, str(prompted["value"]))
+			if not updated.is_empty():
+				record_renamed.emit(rec_id, ScoreStore.get_display_name(updated))
+			show_leaderboard(_return_mode, _leaderboard_tab)
+	else:
+		_editing_leaderboard_id = -1 if _editing_leaderboard_id == rec_id else rec_id
+		show_leaderboard(_return_mode, _leaderboard_tab)
+
+
+func _prompt_web_record_name(current_custom: String, rec_date: String) -> Dictionary:
+	if not OS.has_feature("web") or not ClassDB.class_exists("JavaScriptBridge"):
+		return {"confirmed": false, "value": current_custom}
+	var msg := JSON.stringify("Nazwa rekordu (zostaw puste, aby użyć daty: %s):" % rec_date)
+	var def_val := JSON.stringify(current_custom)
+	var js := "(function(){var r = window.prompt(%s, %s); return r === null ? '__CANCEL__' : String(r);})()" % [msg, def_val]
+	var res: Variant = JavaScriptBridge.eval(js, true)
+	if res == null or str(res) == "__CANCEL__":
+		return {"confirmed": false, "value": current_custom}
+	return {"confirmed": true, "value": str(res)}
 
 
 func show_cookbook(return_to: String, tab: String = "run") -> void:
 	_return_mode = return_to
 	_cookbook_tab = tab
 	_mode = "cookbook"
+	_editing_leaderboard_id = -1
 	visible = true
 	_clear_content()
 
@@ -372,14 +814,16 @@ func show_cookbook(return_to: String, tab: String = "run") -> void:
 
 	# Back button
 	var back_btn := _make_button("← POWRÓT", Color("#475b70"), Color("#1b2633"), 18, 56)
-	back_btn.pressed.connect(_on_cookbook_back)
+	back_btn.pressed.connect(_on_subscreen_back)
 	_root_vbox.add_child(back_btn)
 
 
-func _on_cookbook_back() -> void:
+func _on_subscreen_back() -> void:
+	_editing_leaderboard_id = -1
 	match _return_mode:
 		"game_over":
-			show_game_over(_last_summary, _last_cooked_counts, _last_cooked_order)
+			var rec := _score_store.get_record_by_id(_last_record_id) if (_score_store != null and _last_record_id > 0) else {}
+			show_game_over(_last_summary, _last_cooked_counts, _last_cooked_order, rec, _last_record_rank)
 		"pause":
 			show_pause(_last_summary, _last_cooked_counts, _last_cooked_order)
 		_:
@@ -536,8 +980,8 @@ func _make_card(bg: Color, border: Color, border_w: int, radius: int) -> PanelCo
 	var sb := _make_box(bg, border, border_w, radius)
 	sb.content_margin_left = 14
 	sb.content_margin_right = 14
-	sb.content_margin_top = 12
-	sb.content_margin_bottom = 12
+	sb.content_margin_top = 10
+	sb.content_margin_bottom = 10
 	p.add_theme_stylebox_override("panel", sb)
 	return p
 
