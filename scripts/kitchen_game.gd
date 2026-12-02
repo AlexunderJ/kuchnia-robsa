@@ -35,13 +35,16 @@ const WRONG_INGREDIENTS_PER_HEART := 10
 
 # Game state
 var _playing: bool = false
-var _overlay_mode: String = "start" # "start" | "level_up" | "game_over"
 var _elapsed_play_time: float = 0.0
 var _serve_countdown: float = SERVE_DEADLINE
 var _last_tick_sec: int = 10
 var _wrong_ingredients: int = 0
 var _hearts_lost_total: int = 0
 var _hearts_gained_total: int = 0
+var _pots_burnt_total: int = 0
+var _cooked_counts: Dictionary = {}
+var _cooked_order: Array[String] = []
+var _last_crew_id: String = ""
 var _score: int = 0
 var _best_score: int = 0
 var _dishes_served: int = 0
@@ -85,13 +88,10 @@ var _right_cab_minus: Label
 var _status_label: Label
 var _serve_btn: Button
 var _trash_btn: Button
+var _pause_btn: Button
 var _mute_btn: Button
 var _mus_btn: Button
-var _overlay_panel: ColorRect
-var _overlay_title: Label
-var _overlay_sub: Label
-var _overlay_robs: TextureRect
-var _overlay_btn: Button
+var _overlays: GameOverlays
 
 
 func _ready() -> void:
@@ -158,12 +158,24 @@ func _build_ui() -> void:
 	header.add_theme_stylebox_override("panel", _make_box(Color("#2c3c4f"), Color("#16202c"), 2, 0))
 	root.add_child(header)
 
+	_pause_btn = Button.new()
+	_pause_btn.text = "II"
+	_pause_btn.position = Vector2(8, 6)
+	_pause_btn.size = Vector2(46, 30)
+	_pause_btn.focus_mode = Control.FOCUS_NONE
+	_pause_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	_pause_btn.add_theme_font_size_override("font_size", 13)
+	_pause_btn.add_theme_stylebox_override("normal", _make_box(Color("#3d536b"), Color("#1b2633"), 2, 4))
+	_pause_btn.add_theme_stylebox_override("hover", _make_box(Color("#4c6682"), Color("#1b2633"), 2, 4))
+	_pause_btn.pressed.connect(_on_pause_pressed)
+	header.add_child(_pause_btn)
+
 	var title := Label.new()
 	title.text = "KUCHNIA ROBSA • ECHO3"
-	title.position = Vector2(12, 8)
-	title.size = Vector2(410, 26)
+	title.position = Vector2(60, 8)
+	title.size = Vector2(364, 26)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 18)
+	title.add_theme_font_size_override("font_size", 17)
 	title.add_theme_color_override("font_color", Color("#f8f9fa"))
 	header.add_child(title)
 
@@ -465,56 +477,14 @@ func _build_ui() -> void:
 	_serve_btn.pressed.connect(_on_serve_pressed)
 	bottom_bar.add_child(_serve_btn)
 
-	# 7. Start / Game Over Overlay
-	_overlay_panel = ColorRect.new()
-	_overlay_panel.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_overlay_panel.color = Color(0.08, 0.11, 0.16, 0.88)
-	root.add_child(_overlay_panel)
-
-	var card := Panel.new()
-	card.position = Vector2(40, 210)
-	card.size = Vector2(VIEW_W - 80, 500)
-	card.add_theme_stylebox_override("panel", _make_box(Color("#253344"), Color("#f59f00"), 4, 12))
-	_overlay_panel.add_child(card)
-
-	_overlay_title = Label.new()
-	_overlay_title.position = Vector2(16, 20)
-	_overlay_title.size = Vector2(VIEW_W - 112, 48)
-	_overlay_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_overlay_title.add_theme_font_size_override("font_size", 26)
-	_overlay_title.add_theme_color_override("font_color", Color("#ffd43b"))
-	card.add_child(_overlay_title)
-
-	_overlay_robs = TextureRect.new()
-	_overlay_robs.texture = load("res://assets/sprites/robs_win_3.png")
-	_overlay_robs.position = Vector2((VIEW_W - 80) * 0.5 - 70, 74)
-	_overlay_robs.size = Vector2(140, 140)
-	_overlay_robs.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	_overlay_robs.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	card.add_child(_overlay_robs)
-
-	_overlay_sub = Label.new()
-	_overlay_sub.position = Vector2(22, 224)
-	_overlay_sub.size = Vector2(VIEW_W - 124, 174)
-	_overlay_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_overlay_sub.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_overlay_sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_overlay_sub.add_theme_font_size_override("font_size", 15)
-	_overlay_sub.add_theme_color_override("font_color", Color("#e2e8f0"))
-	card.add_child(_overlay_sub)
-
-	_overlay_btn = Button.new()
-	_overlay_btn.text = "ODPAL PALNIKI!"
-	_overlay_btn.position = Vector2(60, 412)
-	_overlay_btn.size = Vector2(VIEW_W - 200, 64)
-	_overlay_btn.focus_mode = Control.FOCUS_NONE
-	_overlay_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	_overlay_btn.add_theme_font_size_override("font_size", 22)
-	_overlay_btn.add_theme_color_override("font_color", Color("#ffffff"))
-	_overlay_btn.add_theme_stylebox_override("normal", _make_box(Color("#40a84c"), Color("#184f20"), 3, 10))
-	_overlay_btn.add_theme_stylebox_override("hover", _make_box(Color("#4fc25c"), Color("#184f20"), 3, 10))
-	_overlay_btn.pressed.connect(_on_overlay_btn_pressed)
-	card.add_child(_overlay_btn)
+	# 7. Full-screen Overlays (Start, Pause, Level Up Crew Comm, Game Over Summary, Recipe Cookbook)
+	_overlays = GameOverlays.new()
+	_overlays.setup(_ing_textures, _tex_heart_full)
+	_overlays.start_requested.connect(_start_new_game)
+	_overlays.resume_level_requested.connect(_resume_after_level_up)
+	_overlays.resume_pause_requested.connect(_resume_from_pause)
+	_overlays.restart_requested.connect(_start_new_game)
+	root.add_child(_overlays)
 
 
 func _create_ingredient_button(parent: Control, ing_id: String, pos: Vector2, _is_left: bool) -> void:
@@ -592,9 +562,11 @@ func _on_ingredient_gui_input(ing_id: String, event: InputEvent) -> void:
 
 func _input(event: InputEvent) -> void:
 	if not _playing:
-		if _overlay_panel.visible and event is InputEventKey and event.pressed and not event.echo:
-			if event.keycode == KEY_SPACE or event.keycode == KEY_ENTER or event.keycode == KEY_KP_ENTER:
-				_on_overlay_btn_pressed()
+		if _overlays.visible and event is InputEventKey and event.pressed and not event.echo:
+			if event.keycode == KEY_ESCAPE and _overlays.get_mode() == "pause":
+				_resume_from_pause()
+			elif event.keycode == KEY_SPACE or event.keycode == KEY_ENTER or event.keycode == KEY_KP_ENTER:
+				_overlays.trigger_primary_action()
 		return
 
 	# Track drag movement anywhere on screen
@@ -623,6 +595,7 @@ func _input(event: InputEvent) -> void:
 	# Helpful desktop keyboard shortcuts
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:
+			KEY_ESCAPE: _on_pause_pressed()
 			KEY_1: _on_pot_tapped(0)
 			KEY_2: _on_pot_tapped(1)
 			KEY_3: _on_pot_tapped(2)
@@ -639,76 +612,73 @@ func _input(event: InputEvent) -> void:
 			KEY_BACKSPACE: _on_trash_pressed()
 
 
-func _on_overlay_btn_pressed() -> void:
-	if _overlay_mode == "level_up":
-		_resume_after_level_up()
-	else:
-		_start_new_game()
+func _collect_run_stats() -> Dictionary:
+	return {
+		"score": _score,
+		"best_score": maxi(_best_score, _score),
+		"level": _level,
+		"burners": _max_active_pots(),
+		"dishes_served": _dishes_served,
+		"hearts_gained": _hearts_gained_total,
+		"hearts_lost": _hearts_lost_total,
+		"pots_burnt": _pots_burnt_total,
+		"wrong_ingredients": _wrong_ingredients,
+	}
+
+
+func _on_pause_pressed() -> void:
+	if not _playing:
+		return
+	_playing = false
+	_dragging_ing = ""
+	_is_dragging = false
+	_drag_sprite.visible = false
+	_set_all_pots_paused(true)
+	_sfx.pause_music()
+	_sfx.set_burning_count(0)
+	_overlays.show_pause(_collect_run_stats(), _cooked_counts, _cooked_order)
+
+
+func _resume_from_pause() -> void:
+	_overlays.hide_overlay()
+	_set_all_pots_paused(false)
+	_playing = true
+	_sfx.resume_music()
 
 
 func _show_start_overlay() -> void:
 	_playing = false
-	_overlay_mode = "start"
 	_set_all_pots_paused(true)
 	_sfx.stop_music()
 	_sfx.set_burning_count(0)
-	_overlay_panel.visible = true
-	_overlay_title.text = "KUCHNIA ROBSA"
-	_overlay_robs.texture = load("res://assets/sprites/robs_win_3.png")
-	_overlay_sub.text = (
-		"Robs McWovich — kucharz i mechanik na statku ECHO3!\n"
-		+ "Zaczynasz na 2 palnikach — kolejne odblokujesz\n"
-		+ "po 5, 20, 40, 70 i 100 wydanych daniach!\n\n"
-		+ "• Klawiatura: 1-6 garnki, Q/A/Z i P/L/< składniki,\n"
-		+ "  Spacja = Podawaj, Backspace = Wyrzuć.\n"
-		+ "• Gdy PALI SIĘ — kliknij garnek albo lej WODĘ!"
-	)
-	_overlay_btn.text = "ODPAL PALNIKI!"
+	_overlays.show_start(_cooked_counts, _cooked_order)
 
 
 func _show_level_up_overlay() -> void:
 	_playing = false
-	_overlay_mode = "level_up"
 	_set_all_pots_paused(true)
 	_sfx.stop_music()
 	_sfx.set_burning_count(0)
 	_sfx.play("levelup")
 
 	var burners := _max_active_pots()
-	var msg := ""
-	var sub_detail := ""
-	match _level:
-		2:
-			msg = "Coraz lepiej gotujesz!\nDaj z siebie więcej!"
-			sub_detail = "ODBLOKOWANO 3. PALNIK! (3/6)\nDłuższe przepisy (4 składniki)"
-		3:
-			msg = "Świetne tempo w kambuzie!\nZałoga ECHO3 prosi o dokładkę!"
-			sub_detail = "ODBLOKOWANO 4. PALNIK! (4/6)\nJeszcze dłuższe przepisy (5 składników)"
-		4:
-			msg = "Prawie pełna moc macek!\nNie daj się przypalić!"
-			sub_detail = "ODBLOKOWANO 5. PALNIK! (5/6)\nMistrzowskie przepisy (5-6 składników)"
-		5:
-			msg = "PEŁNA MOC 6 MACEK!\nWszystkie 6 palników odblokowane!"
-			sub_detail = "6/6 PALNIKÓW NA 100%!\nNajdłuższe przepisy ECHO3 (6 składników)"
-		6:
-			msg = "100 DAŃ NA STATKU ECHO3!\nJesteś legendą kosmicznego kambuza!"
-			sub_detail = "POZIOM 6 — MISTRZ 6 PALNIKÓW!\nMaksymalne tempo i 6-składnikowe klasyki!"
-		_:
-			msg = "KOSMICZNY SZEF KUCHNI!\nCoraz lepiej gotujesz — pokaż jeszcze więcej!"
-			sub_detail = "6/6 PALNIKÓW • POZIOM MISTRZOWSKI %d\nSzybsze tempo i pełne 6-składnikowe dania!" % _level
+	var crew := Recipes.pick_random_crew_message(_last_crew_id)
+	_last_crew_id = str(crew["id"])
 
-	_overlay_panel.visible = true
-	_overlay_title.text = "POZIOM %d!" % _level
-	_overlay_robs.texture = load("res://assets/sprites/robs_win_0.png")
-	_overlay_sub.text = (
-		"%s\n\n%s\nCzas na wydanie dania: %ds\n\nWydane dania: %d • Wynik: %d PKT\n(Reset muzyki — tempo startuje od nowa!)"
-		% [msg, sub_detail, int(_current_serve_deadline()), _dishes_served, _score]
-	)
-	_overlay_btn.text = "GRAMY DALEJ! (%d/6)" % burners
+	var unlock_summary := ""
+	match _level:
+		2: unlock_summary = "ODBLOKOWANO 3. PALNIK! • Dłuższe przepisy (4 składniki)"
+		3: unlock_summary = "ODBLOKOWANO 4. PALNIK! • Jeszcze dłuższe przepisy (5 składników)"
+		4: unlock_summary = "ODBLOKOWANO 5. PALNIK! • Mistrzowskie przepisy (6 składników)"
+		5: unlock_summary = "PEŁNA MOC! ODBLOKOWANO 6. PALNIK! (6/6)"
+		6: unlock_summary = "100 DAŃ NA STATKU ECHO3! • POZIOM MISTRZOWSKI 6!"
+		_: unlock_summary = "POZIOM MISTRZOWSKI %d • PEŁNE 6/6 PALNIKÓW!" % _level
+
+	_overlays.show_level_up(_level, burners, int(_current_serve_deadline()), _dishes_served, _score, crew, unlock_summary)
 
 
 func _resume_after_level_up() -> void:
-	_overlay_panel.visible = false
+	_overlays.hide_overlay()
 	_elapsed_play_time = 0.0
 	_reset_serve_countdown()
 	_spawn_timer = 0.35
@@ -721,47 +691,36 @@ func _resume_after_level_up() -> void:
 		pot.paused = false
 
 	_next_recipe = Recipes.pick_recipe(_level)
-	# Immediately fill 2 unlocked burners (and quickly fill the newly unlocked ones!)
 	var initial_orders := mini(_max_active_pots(), 3)
 	for i in initial_orders:
 		_spawn_order_into_pot(i)
 	_select_pot(0)
 	_update_hud()
 	_sfx.set_burning_count(0)
-	# Reset music cleanly from step 0 with a slightly livelier base tempo per level!
 	var base_bpm := 116.0 + float(mini(_level - 1, 5)) * 4.0
 	_sfx.start_music(base_bpm)
 
 
 func _show_game_over_overlay() -> void:
 	_playing = false
-	_overlay_mode = "game_over"
 	_set_all_pots_paused(true)
 	_sfx.stop_music()
 	_sfx.set_burning_count(0)
 	_best_score = maxi(_best_score, _score)
-	_overlay_panel.visible = true
-	_overlay_title.text = "KAMBUZ SPALONY!"
-	_overlay_robs.texture = load("res://assets/sprites/robs_fail_2.png")
-	_overlay_sub.text = (
-		"Załoga ECHO3 dzwoni po gaśnicę!\n\n"
-		+ "WYNIK: %d PKT\n" % _score
-		+ "REKORD: %d PKT\n" % _best_score
-		+ "WYDANE DANIA: %d\n" % _dishes_served
-		+ "OSIĄGNIĘTY POZIOM: %d\n" % _level
-		+ "NIETRAFIONE SKŁADNIKI: %d" % _wrong_ingredients
-	)
-	_overlay_btn.text = "GOTUJ PONOWNIE!"
+	_overlays.show_game_over(_collect_run_stats(), _cooked_counts, _cooked_order)
 
 
 func _start_new_game() -> void:
-	_overlay_panel.visible = false
+	_overlays.hide_overlay()
 	_elapsed_play_time = 0.0
 	_score = 0
 	_dishes_served = 0
 	_wrong_ingredients = 0
 	_hearts_lost_total = 0
 	_hearts_gained_total = 0
+	_pots_burnt_total = 0
+	_cooked_counts.clear()
+	_cooked_order.clear()
 	_combo = 0
 	_level = 1
 	_lives = _max_lives
@@ -1038,6 +997,7 @@ func _serve_pot(pot_idx: int) -> void:
 	var pot: PotStation = _pots[pot_idx]
 	if not pot.can_serve():
 		return
+	var dish_id := str(pot.recipe.get("id", ""))
 	var dish_name := str(pot.recipe.get("name", "DANIE"))
 	var base_pts := int(pot.recipe.get("points", 120))
 	_combo += 1
@@ -1045,6 +1005,12 @@ func _serve_pot(pot_idx: int) -> void:
 	var total := base_pts + bonus
 	_score += total
 	_dishes_served += 1
+	if dish_id != "":
+		if not _cooked_counts.has(dish_id):
+			_cooked_order.append(dish_id)
+			_cooked_counts[dish_id] = 1
+		else:
+			_cooked_counts[dish_id] = int(_cooked_counts[dish_id]) + 1
 	_reset_serve_countdown()
 
 	_robs.dash_to_pot(pot.position, pot_idx)
@@ -1117,6 +1083,7 @@ func _on_pot_burning(pot_idx: int) -> void:
 
 
 func _on_pot_burnt(pot_idx: int) -> void:
+	_pots_burnt_total += 1
 	_lose_heart(
 		_pots[pot_idx].position + Vector2(0, -38),
 		"SPALONE! -1",

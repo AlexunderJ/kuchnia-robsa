@@ -1,0 +1,520 @@
+class_name GameOverlays
+extends Control
+
+signal start_requested()
+signal resume_level_requested()
+signal resume_pause_requested()
+signal restart_requested()
+
+const ROBS_CORAL := Color("#f06449")
+const ROBS_CORAL_BORDER := Color("#ff8a6b")
+const GOLD := Color("#ffd43b")
+
+var _mode: String = "hidden" # hidden | start | pause | level_up | game_over | cookbook
+var _return_mode: String = "start"
+var _ing_textures: Dictionary = {}
+var _tex_heart_full: Texture2D
+var _tex_robs_win: Texture2D
+var _tex_robs_fail: Texture2D
+
+# Full-screen container
+var _bg: ColorRect
+var _margin: MarginContainer
+var _root_vbox: VBoxContainer
+
+# Cached run data so returning from Cookbook restores Game Over / Pause seamlessly
+var _last_summary: Dictionary = {}
+var _last_cooked_counts: Dictionary = {}
+var _last_cooked_order: Array[String] = []
+var _cookbook_tab: String = "run" # "run" | "all"
+
+
+func setup(ing_textures: Dictionary, tex_heart_full: Texture2D) -> void:
+	_ing_textures = ing_textures
+	_tex_heart_full = tex_heart_full
+	_tex_robs_win = load("res://assets/sprites/robs_win_3.png")
+	_tex_robs_fail = load("res://assets/sprites/robs_fail_2.png")
+
+	set_anchors_preset(Control.PRESET_FULL_RECT)
+	mouse_filter = Control.MOUSE_FILTER_STOP
+
+	_bg = ColorRect.new()
+	_bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_bg.color = Color("#131c27")
+	add_child(_bg)
+
+	_margin = MarginContainer.new()
+	_margin.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_margin.add_theme_constant_override("margin_left", 22)
+	_margin.add_theme_constant_override("margin_right", 22)
+	_margin.add_theme_constant_override("margin_top", 24)
+	_margin.add_theme_constant_override("margin_bottom", 24)
+	add_child(_margin)
+
+	_root_vbox = VBoxContainer.new()
+	_root_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_root_vbox.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_root_vbox.add_theme_constant_override("separation", 14)
+	_margin.add_child(_root_vbox)
+
+
+func get_mode() -> String:
+	return _mode
+
+
+func hide_overlay() -> void:
+	_mode = "hidden"
+	visible = false
+
+
+func trigger_primary_action() -> void:
+	match _mode:
+		"start":
+			start_requested.emit()
+		"level_up":
+			resume_level_requested.emit()
+		"pause":
+			resume_pause_requested.emit()
+		"game_over":
+			restart_requested.emit()
+
+
+func show_start(cooked_counts: Dictionary, cooked_order: Array[String]) -> void:
+	_last_cooked_counts = cooked_counts.duplicate()
+	_last_cooked_order = cooked_order.duplicate()
+	_mode = "start"
+	visible = true
+	_clear_content()
+
+	# Top title
+	_add_title("KUCHNIA ROBSA", GOLD, 32)
+	_add_subtitle("KAMBUZ STATKU KOSMICZNEGO ECHO3", Color("#94a3b8"), 14)
+
+	# Robs portrait
+	_add_center_image(_tex_robs_win, Vector2(168, 168))
+
+	# Clean framed rules card (flexible space so it never clips!)
+	var info_card := _make_card(Color("#1f2d3d"), Color("#3b526b"), 2, 10)
+	info_card.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_root_vbox.add_child(info_card)
+
+	var scroll := _add_scroll_vbox(info_card, 12)
+	_add_body(scroll, "Robs McWovich — 6-macek kucharz i mechanik na statku ECHO3! Gotuj na 6 palnikach jednocześnie, zanim załoga zgłodnieje lub garnki staną w płomieniach.", Color("#f1f5f9"), 15, HORIZONTAL_ALIGNMENT_CENTER)
+	_add_body(scroll, "• Startujesz na 2 palnikach — kolejne odblokujesz po 5, 20, 40, 70 i 100 wydanych daniach.\n• Wybierz garnek i dorzucaj składniki z taśm (dotyk, przeciągnięcie lub klawisze Q/A/Z i P/L/<).\n• Kliknij GOTOWY garnek lub PODAWAJ (Spacja), zanim skończy się czas!\n• Gdy garnek PALI SIĘ — mieszaj kliknięciem albo lej WODĘ.\n• Co 10 nietrafionych składników tracisz serce!", Color("#cbd5e1"), 13, HORIZONTAL_ALIGNMENT_LEFT)
+
+	# Bottom buttons
+	var play_btn := _make_button("ODPAL PALNIKI!", Color("#38a14c"), Color("#184f20"), 22, 66)
+	play_btn.pressed.connect(func() -> void: start_requested.emit())
+	_root_vbox.add_child(play_btn)
+
+	var book_btn := _make_button("KSIĘGA PRZEPISÓW ECHO3 (%d)" % Recipes.DISHES.size(), Color("#33475e"), Color("#1b2633"), 16, 50)
+	book_btn.pressed.connect(func() -> void: show_cookbook("start", "all"))
+	_root_vbox.add_child(book_btn)
+
+
+func show_pause(stats: Dictionary, cooked_counts: Dictionary, cooked_order: Array[String]) -> void:
+	_last_summary = stats.duplicate(true)
+	_last_cooked_counts = cooked_counts.duplicate()
+	_last_cooked_order = cooked_order.duplicate()
+	_mode = "pause"
+	visible = true
+	_clear_content()
+
+	_add_title("PAUZA", GOLD, 34)
+	_add_subtitle("PALNIKI WSTRZYMANE • STATEK ECHO3", Color("#94a3b8"), 14)
+
+	_add_center_image(_tex_robs_win, Vector2(132, 132))
+
+	# Current run stats card
+	var card := _make_card(Color("#1f2d3d"), Color("#3b526b"), 2, 10)
+	card.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_root_vbox.add_child(card)
+	var box := _add_card_vbox(card, 10)
+	_add_stat_row(box, "AKTUALNY WYNIK", "%d PKT" % int(stats.get("score", 0)), ROBS_CORAL, 20)
+	_add_stat_row(box, "POZIOM / PALNIKI", "Poziom %d (%d/6)" % [int(stats.get("level", 1)), int(stats.get("burners", 2))], Color("#f8f9fa"), 16)
+	_add_stat_row(box, "WYDANE DANIA", "%d" % int(stats.get("dishes_served", 0)), Color("#69db7c"), 16)
+	_add_stat_row(box, "SERDUSZKA (+ / -)", "+%d  /  -%d" % [int(stats.get("hearts_gained", 0)), int(stats.get("hearts_lost", 0))], GOLD, 16)
+	_add_stat_row(box, "SPALONE GARNKI", "%d" % int(stats.get("pots_burnt", 0)), Color("#ff8787"), 16)
+	_add_stat_row(box, "NIETRAFIONE SKŁADNIKI", "%d" % int(stats.get("wrong_ingredients", 0)), Color("#cbd5e1"), 16)
+
+	var resume_btn := _make_button("WZNÓW GRĘ", Color("#38a14c"), Color("#184f20"), 22, 64)
+	resume_btn.pressed.connect(func() -> void: resume_pause_requested.emit())
+	_root_vbox.add_child(resume_btn)
+
+	var book_btn := _make_button("PRZEJRZYJ DANIA I PRZEPISY (%d)" % _last_cooked_order.size(), Color("#33475e"), Color("#1b2633"), 16, 52)
+	book_btn.pressed.connect(func() -> void: show_cookbook("pause", "run" if not _last_cooked_order.is_empty() else "all"))
+	_root_vbox.add_child(book_btn)
+
+	var restart_btn := _make_button("ZACZNIJ OD NOWA", Color("#9c4221"), Color("#521d0c"), 16, 48)
+	restart_btn.pressed.connect(func() -> void: restart_requested.emit())
+	_root_vbox.add_child(restart_btn)
+
+
+func show_level_up(level: int, burners: int, deadline_sec: int, dishes_served: int, score: int, crew: Dictionary, unlock_summary: String) -> void:
+	_mode = "level_up"
+	visible = true
+	_clear_content()
+
+	_add_title("POZIOM %d!" % level, GOLD, 34)
+	_add_subtitle("TRANSMISJA Z POKŁADU ECHO3", Color("#63e6be"), 14)
+
+	# 8-bit Crewmate Portrait + Nameplate
+	var portrait_tex: Texture2D = load(str(crew.get("portrait", "res://assets/sprites/crew_anker_8bit.png")))
+	_add_center_image(portrait_tex, Vector2(180, 180))
+
+	var name_lbl := Label.new()
+	name_lbl.text = "%s — %s" % [str(crew.get("name", "ZAŁOGA")), str(crew.get("role", "ECHO3"))]
+	name_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	name_lbl.add_theme_font_size_override("font_size", 15)
+	name_lbl.add_theme_color_override("font_color", GOLD)
+	_root_vbox.add_child(name_lbl)
+
+	# Crew quote bubble card
+	var quote_card := _make_card(Color("#f4ebd0"), Color("#c0842a"), 3, 10)
+	_root_vbox.add_child(quote_card)
+	var qbox := _add_card_vbox(quote_card, 6)
+	_add_body(qbox, "„%s”" % str(crew.get("quote", "Świetnie gotujesz, zrób tego więcej!")), Color("#1e293b"), 17, HORIZONTAL_ALIGNMENT_CENTER)
+
+	# Unlock details card
+	var details_card := _make_card(Color("#1f2d3d"), Color("#3b526b"), 2, 10)
+	details_card.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_root_vbox.add_child(details_card)
+	var dbox := _add_card_vbox(details_card, 8)
+	_add_body(dbox, unlock_summary, Color("#63e6be"), 16, HORIZONTAL_ALIGNMENT_CENTER)
+	_add_stat_row(dbox, "AKTYWNE PALNIKI", "%d / 6" % burners, GOLD, 16)
+	_add_stat_row(dbox, "CZAS NA WYDANIE DANIA", "%d sek." % deadline_sec, Color("#f8f9fa"), 16)
+	_add_stat_row(dbox, "WYDANE DANIA / WYNIK", "%d dań • %d PKT" % [dishes_served, score], ROBS_CORAL, 15)
+	_add_body(dbox, "Reset muzyki 8-bit — tempo startuje od nowa!", Color("#94a3b8"), 13, HORIZONTAL_ALIGNMENT_CENTER)
+
+	var next_btn := _make_button("GRAMY DALEJ! (%d/6 PALNIKÓW)" % burners, Color("#38a14c"), Color("#184f20"), 20, 66)
+	next_btn.pressed.connect(func() -> void: resume_level_requested.emit())
+	_root_vbox.add_child(next_btn)
+
+
+func show_game_over(stats: Dictionary, cooked_counts: Dictionary, cooked_order: Array[String]) -> void:
+	_last_summary = stats.duplicate(true)
+	_last_cooked_counts = cooked_counts.duplicate()
+	_last_cooked_order = cooked_order.duplicate()
+	_mode = "game_over"
+	visible = true
+	_clear_content()
+
+	_add_title("KONIEC ZMIANY!", Color("#ff6b6b"), 30)
+	_add_subtitle("ZAŁOGA ECHO3 DZWONI PO GAŚNICĘ!", Color("#cbd5e1"), 13)
+
+	_add_center_image(_tex_robs_fail, Vector2(118, 118))
+
+	# HERO CORAL SCORE CARD (larger, bold, emphasized in Robs' coral color!)
+	var score_card := _make_card(Color("#271d24"), ROBS_CORAL, 3, 12)
+	_root_vbox.add_child(score_card)
+	var sbox := _add_card_vbox(score_card, 4)
+
+	var sc_cap := Label.new()
+	sc_cap.text = "OSTATECZNY WYNIK"
+	sc_cap.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sc_cap.add_theme_font_size_override("font_size", 13)
+	sc_cap.add_theme_color_override("font_color", Color("#fca5a5"))
+	sbox.add_child(sc_cap)
+
+	var sc_big := Label.new()
+	sc_big.text = "%d PKT" % int(stats.get("score", 0))
+	sc_big.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sc_big.add_theme_font_size_override("font_size", 46)
+	sc_big.add_theme_color_override("font_color", ROBS_CORAL)
+	sc_big.add_theme_color_override("font_outline_color", Color("#140d10"))
+	sc_big.add_theme_constant_override("outline_size", 6)
+	sbox.add_child(sc_big)
+
+	var sc_best := Label.new()
+	sc_best.text = "NAJLEPSZY REKORD: %d PKT" % int(stats.get("best_score", 0))
+	sc_best.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sc_best.add_theme_font_size_override("font_size", 14)
+	sc_best.add_theme_color_override("font_color", GOLD)
+	sbox.add_child(sc_best)
+
+	# Detailed full-stats card (all parameters!)
+	var stats_card := _make_card(Color("#1f2d3d"), Color("#3b526b"), 2, 10)
+	stats_card.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_root_vbox.add_child(stats_card)
+	var st_scroll := _add_scroll_vbox(stats_card, 8)
+
+	_add_stat_row(st_scroll, "OSIĄGNIĘTY POZIOM", "Poziom %d" % int(stats.get("level", 1)), GOLD, 16)
+	_add_stat_row(st_scroll, "WYDANE DANIA", "%d" % int(stats.get("dishes_served", 0)), Color("#63e6be"), 16)
+	_add_stat_row(st_scroll, "SERDUSZKA ZDOBYTE (+)", "+%d" % int(stats.get("hearts_gained", 0)), Color("#69db7c"), 17)
+	_add_stat_row(st_scroll, "SERDUSZKA STRACONE (-)", "-%d" % int(stats.get("hearts_lost", 0)), Color("#ff6b6b"), 17)
+	_add_stat_row(st_scroll, "SPALONE GARNKI", "%d" % int(stats.get("pots_burnt", 0)), Color("#ffa94d"), 17)
+	_add_stat_row(st_scroll, "NIETRAFIONE SKŁADNIKI", "%d" % int(stats.get("wrong_ingredients", 0)), Color("#e2e8f0"), 16)
+
+	# Bottom buttons (guaranteed never overlapped by text!)
+	var cooked_unique := _last_cooked_order.size()
+	var list_btn := _make_button("LISTA WYKONANYCH DAŃ I PRZEPISY (%d)" % cooked_unique, Color("#2f4966"), GOLD, 15, 54)
+	list_btn.pressed.connect(func() -> void: show_cookbook("game_over", "run" if cooked_unique > 0 else "all"))
+	_root_vbox.add_child(list_btn)
+
+	var retry_btn := _make_button("GOTUJ PONOWNIE!", Color("#38a14c"), Color("#184f20"), 22, 64)
+	retry_btn.pressed.connect(func() -> void: restart_requested.emit())
+	_root_vbox.add_child(retry_btn)
+
+
+func show_cookbook(return_to: String, tab: String = "run") -> void:
+	_return_mode = return_to
+	_cookbook_tab = tab
+	_mode = "cookbook"
+	visible = true
+	_clear_content()
+
+	_add_title("KSIĘGA PRZEPISÓW ECHO3", GOLD, 24)
+
+	# Tab switcher: WYKONANE W PARTII vs CAŁA BAZA PRZEPISÓW
+	var tabs := HBoxContainer.new()
+	tabs.add_theme_constant_override("separation", 10)
+	_root_vbox.add_child(tabs)
+
+	var run_tab_btn := _make_button(
+		"WYKONANE W PARTII (%d)" % _last_cooked_order.size(),
+		ROBS_CORAL if _cookbook_tab == "run" else Color("#28384a"),
+		GOLD if _cookbook_tab == "run" else Color("#1b2633"),
+		13, 44
+	)
+	run_tab_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	run_tab_btn.pressed.connect(func() -> void: show_cookbook(_return_mode, "run"))
+	tabs.add_child(run_tab_btn)
+
+	var all_tab_btn := _make_button(
+		"BAZA PRZEPISÓW (%d)" % Recipes.DISHES.size(),
+		ROBS_CORAL if _cookbook_tab == "all" else Color("#28384a"),
+		GOLD if _cookbook_tab == "all" else Color("#1b2633"),
+		13, 44
+	)
+	all_tab_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	all_tab_btn.pressed.connect(func() -> void: show_cookbook(_return_mode, "all"))
+	tabs.add_child(all_tab_btn)
+
+	# Scrollable list of dish cards
+	var list_panel := _make_card(Color("#192431"), Color("#33475e"), 2, 10)
+	list_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_root_vbox.add_child(list_panel)
+
+	var list_vbox := _add_scroll_vbox(list_panel, 10)
+
+	if _cookbook_tab == "run":
+		if _last_cooked_order.is_empty():
+			_add_body(list_vbox, "W tej partii nie wydano jeszcze żadnego dania.\nPrzełącz zakładkę na „BAZA PRZEPISÓW”, aby przejrzeć wszystkie 21 receptur Robsa!", Color("#cbd5e1"), 15, HORIZONTAL_ALIGNMENT_CENTER)
+		else:
+			for dish_id in _last_cooked_order:
+				var dish := Recipes.get_dish_by_id(dish_id)
+				if not dish.is_empty():
+					var cnt := int(_last_cooked_counts.get(dish_id, 1))
+					_add_recipe_card(list_vbox, dish, cnt)
+	else:
+		for dish in Recipes.DISHES:
+			var cnt := int(_last_cooked_counts.get(str(dish["id"]), 0))
+			_add_recipe_card(list_vbox, dish, cnt)
+
+	# Back button
+	var back_btn := _make_button("← POWRÓT", Color("#475b70"), Color("#1b2633"), 18, 56)
+	back_btn.pressed.connect(_on_cookbook_back)
+	_root_vbox.add_child(back_btn)
+
+
+func _on_cookbook_back() -> void:
+	match _return_mode:
+		"game_over":
+			show_game_over(_last_summary, _last_cooked_counts, _last_cooked_order)
+		"pause":
+			show_pause(_last_summary, _last_cooked_counts, _last_cooked_order)
+		_:
+			show_start(_last_cooked_counts, _last_cooked_order)
+
+
+func _add_recipe_card(parent: VBoxContainer, dish: Dictionary, cooked_count: int) -> void:
+	var card := _make_card(Color("#f4ebd0"), Color("#6b563c"), 2, 8)
+	parent.add_child(card)
+	var vbox := _add_card_vbox(card, 6)
+
+	# Header line: Dish name + count/tier badge
+	var top := HBoxContainer.new()
+	top.add_theme_constant_override("separation", 6)
+	vbox.add_child(top)
+
+	var name_lbl := Label.new()
+	name_lbl.text = str(dish["name"])
+	name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	name_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	name_lbl.add_theme_font_size_override("font_size", 15)
+	name_lbl.add_theme_color_override("font_color", Color("#1e293b"))
+	top.add_child(name_lbl)
+
+	var badge := Label.new()
+	if cooked_count > 0:
+		badge.text = "WYKONANO ×%d" % cooked_count
+		badge.add_theme_color_override("font_color", Color("#166534"))
+	else:
+		badge.text = "POZ. %d • %d PKT" % [int(dish["tier"]), int(dish["points"])]
+		badge.add_theme_color_override("font_color", Color("#9a3412"))
+	badge.add_theme_font_size_override("font_size", 12)
+	top.add_child(badge)
+
+	# Funny ECHO3 description
+	var desc := Label.new()
+	desc.text = str(dish.get("desc", ""))
+	desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	desc.add_theme_font_size_override("font_size", 12)
+	desc.add_theme_color_override("font_color", Color("#475569"))
+	vbox.add_child(desc)
+
+	# Ingredient icons sequence strip
+	var strip := HBoxContainer.new()
+	strip.add_theme_constant_override("separation", 4)
+	vbox.add_child(strip)
+
+	var steps: Array = dish.get("steps", [])
+	for i in steps.size():
+		var ing_id := str(steps[i])
+		var info := Recipes.get_ingredient(ing_id)
+		var slot := PanelContainer.new()
+		slot.custom_minimum_size = Vector2(36, 36)
+		slot.add_theme_stylebox_override("panel", _make_box(info["bg"], info["color"], 2, 5))
+
+		var tex := TextureRect.new()
+		tex.texture = _ing_textures.get(ing_id)
+		tex.custom_minimum_size = Vector2(28, 28)
+		tex.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		tex.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		slot.add_child(tex)
+		strip.add_child(slot)
+
+		if i < steps.size() - 1:
+			var arr := Label.new()
+			arr.text = "→"
+			arr.add_theme_font_size_override("font_size", 13)
+			arr.add_theme_color_override("font_color", Color("#6c584c"))
+			arr.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			strip.add_child(arr)
+
+
+func _clear_content() -> void:
+	for c in _root_vbox.get_children():
+		c.queue_free()
+
+
+func _add_title(text: String, col: Color, font_size: int) -> void:
+	var lbl := Label.new()
+	lbl.text = text
+	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lbl.add_theme_font_size_override("font_size", font_size)
+	lbl.add_theme_color_override("font_color", col)
+	lbl.add_theme_color_override("font_outline_color", Color("#0a0f16"))
+	lbl.add_theme_constant_override("outline_size", 4)
+	_root_vbox.add_child(lbl)
+
+
+func _add_subtitle(text: String, col: Color, font_size: int) -> void:
+	var lbl := Label.new()
+	lbl.text = text
+	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lbl.add_theme_font_size_override("font_size", font_size)
+	lbl.add_theme_color_override("font_color", col)
+	_root_vbox.add_child(lbl)
+
+
+func _add_center_image(tex: Texture2D, sz: Vector2) -> void:
+	var center := CenterContainer.new()
+	_root_vbox.add_child(center)
+	var tr := TextureRect.new()
+	tr.texture = tex
+	tr.custom_minimum_size = sz
+	tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	center.add_child(tr)
+
+
+func _add_body(parent: Control, text: String, col: Color, font_size: int, align: HorizontalAlignment) -> void:
+	var lbl := Label.new()
+	lbl.text = text
+	lbl.horizontal_alignment = align
+	lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lbl.add_theme_font_size_override("font_size", font_size)
+	lbl.add_theme_color_override("font_color", col)
+	parent.add_child(lbl)
+
+
+func _add_stat_row(parent: Control, label_text: String, value_text: String, val_col: Color, font_size: int) -> void:
+	var row := HBoxContainer.new()
+	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	parent.add_child(row)
+
+	var left := Label.new()
+	left.text = label_text
+	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left.add_theme_font_size_override("font_size", font_size - 1)
+	left.add_theme_color_override("font_color", Color("#cbd5e1"))
+	row.add_child(left)
+
+	var right := Label.new()
+	right.text = value_text
+	right.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	right.add_theme_font_size_override("font_size", font_size)
+	right.add_theme_color_override("font_color", val_col)
+	row.add_child(right)
+
+
+func _make_card(bg: Color, border: Color, border_w: int, radius: int) -> PanelContainer:
+	var p := PanelContainer.new()
+	p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var sb := _make_box(bg, border, border_w, radius)
+	sb.content_margin_left = 14
+	sb.content_margin_right = 14
+	sb.content_margin_top = 12
+	sb.content_margin_bottom = 12
+	p.add_theme_stylebox_override("panel", sb)
+	return p
+
+
+func _add_card_vbox(card: PanelContainer, sep: int) -> VBoxContainer:
+	var v := VBoxContainer.new()
+	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	v.add_theme_constant_override("separation", sep)
+	card.add_child(v)
+	return v
+
+
+func _add_scroll_vbox(card: PanelContainer, sep: int) -> VBoxContainer:
+	var sc := ScrollContainer.new()
+	sc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	card.add_child(sc)
+
+	var v := VBoxContainer.new()
+	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	v.add_theme_constant_override("separation", sep)
+	sc.add_child(v)
+	return v
+
+
+func _make_button(text: String, bg: Color, border: Color, font_size: int, min_h: int) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.custom_minimum_size = Vector2(0, min_h)
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b.focus_mode = Control.FOCUS_NONE
+	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	b.add_theme_font_size_override("font_size", font_size)
+	b.add_theme_color_override("font_color", Color("#ffffff"))
+	b.add_theme_stylebox_override("normal", _make_box(bg, border, 3, 10))
+	b.add_theme_stylebox_override("hover", _make_box(bg.lightened(0.12), border, 3, 10))
+	b.add_theme_stylebox_override("pressed", _make_box(bg.darkened(0.14), border, 3, 10))
+	return b
+
+
+func _make_box(bg: Color, border: Color, border_w: int, radius: int) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = bg
+	sb.border_color = border
+	sb.set_border_width_all(border_w)
+	sb.set_corner_radius_all(radius)
+	return sb

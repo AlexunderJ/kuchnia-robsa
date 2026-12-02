@@ -113,6 +113,18 @@ func stop_music() -> void:
 	_drum_player.stop()
 
 
+func pause_music() -> void:
+	music_playing = false
+	for lp in _lead_players:
+		lp.stop()
+	_bass_player.stop()
+	_drum_player.stop()
+
+
+func resume_music() -> void:
+	music_playing = true
+
+
 func set_music_bpm(bpm: float) -> void:
 	current_bpm = clampf(bpm, 95.0, 185.0)
 
