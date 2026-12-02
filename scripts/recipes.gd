@@ -278,6 +278,51 @@ const DISHES: Array[Dictionary] = [
 	},
 ]
 
+# 4 specjalne Dania Popisowe Robsa — pojawiaja sie TYLKO w trybie bonusowym (combo > 5)!
+# Kolejnosc klikania: 1. Q->A->Z, 2. Z->A->Q, 3. P->L->,, 4. ,->L->P
+const BONUS_DISHES: Array[Dictionary] = [
+	{
+		"id": "bonus_qaz",
+		"name": "KASKADA LEWOBURTOWA",
+		"desc": "Danie popisowe #1 (Q → A → Z): lewa taśma z góry na dół w jednym płynnym ruchu macek!",
+		"steps": ["meat", "veg", "fruit"],
+		"keys_hint": "Q → A → Z",
+		"points": 250,
+		"tier": 0,
+		"bonus": true,
+	},
+	{
+		"id": "bonus_zaq",
+		"name": "REVERS Z CHŁODNI ECHO3",
+		"desc": "Danie popisowe #2 (Z → A → Q): lewa taśma z dołu do góry bez mrugnięcia okiem!",
+		"steps": ["fruit", "veg", "meat"],
+		"keys_hint": "Z → A → Q",
+		"points": 250,
+		"tier": 0,
+		"bonus": true,
+	},
+	{
+		"id": "bonus_plc",
+		"name": "WODOSPAD PRZYPRAWOWY",
+		"desc": "Danie popisowe #3 (P → L → ,): prawa taśma z góry na dół z kosmiczną precyzją!",
+		"steps": ["water", "sugar", "spices"],
+		"keys_hint": "P → L → <",
+		"points": 250,
+		"tier": 0,
+		"bonus": true,
+	},
+	{
+		"id": "bonus_clp",
+		"name": "OGNISTY GEJZER 6 MACEK",
+		"desc": "Danie popisowe #4 (, → L → P): finałowy cios z prawej taśmy od dołu do góry!",
+		"steps": ["spices", "sugar", "water"],
+		"keys_hint": "< → L → P",
+		"points": 250,
+		"tier": 0,
+		"bonus": true,
+	},
+]
+
 
 static func pick_recipe(level: int, avoid_name: String = "") -> Dictionary:
 	var target_tier := clampi(level, 1, 5)
@@ -304,7 +349,19 @@ static func get_dish_by_id(dish_id: String) -> Dictionary:
 	for dish in DISHES:
 		if str(dish["id"]) == dish_id:
 			return dish
+	for bdish in BONUS_DISHES:
+		if str(bdish["id"]) == dish_id:
+			return bdish
 	return {}
+
+
+static func get_all_cookbook_dishes() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for d in DISHES:
+		out.append(d)
+	for b in BONUS_DISHES:
+		out.append(b)
+	return out
 
 
 static func pick_random_crew_message(avoid_crew_id: String = "") -> Dictionary:

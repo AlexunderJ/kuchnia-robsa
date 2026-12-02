@@ -212,6 +212,9 @@ func _build_all_sounds() -> void:
 	_streams["extinguish"] = _make_sweep(740.0, 290.0, 0.16, "sizzle_down", 0.48)
 	_streams["levelup"] = _make_notes([440.0, 554.37, 659.25, 880.0], 0.08, "square", 0.42)
 	_streams["tick"] = _make_sweep(980.0, 820.0, 0.045, "square", 0.24)
+	_streams["bonus_start"] = _make_notes([523.25, 659.25, 783.99, 1046.5, 1318.5], 0.065, "pulse25", 0.45)
+	_streams["bonus_win"] = _make_notes([523.25, 659.25, 783.99, 1046.5, 783.99, 1046.5, 1318.5], 0.065, "pulse25", 0.48)
+	_streams["bonus_fail"] = _make_notes([440.0, 392.0, 329.63, 261.63], 0.08, "triangle", 0.45)
 
 	# 8-bit chiptune instrument samples
 	var c5_freq := 523.25

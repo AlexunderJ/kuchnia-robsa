@@ -280,8 +280,9 @@ func show_cookbook(return_to: String, tab: String = "run") -> void:
 	run_tab_btn.pressed.connect(func() -> void: show_cookbook(_return_mode, "run"))
 	tabs.add_child(run_tab_btn)
 
+	var all_dishes := Recipes.get_all_cookbook_dishes()
 	var all_tab_btn := _make_button(
-		"BAZA PRZEPISÓW (%d)" % Recipes.DISHES.size(),
+		"BAZA PRZEPISÓW (%d)" % all_dishes.size(),
 		ROBS_CORAL if _cookbook_tab == "all" else Color("#28384a"),
 		GOLD if _cookbook_tab == "all" else Color("#1b2633"),
 		13, 44
@@ -299,7 +300,7 @@ func show_cookbook(return_to: String, tab: String = "run") -> void:
 
 	if _cookbook_tab == "run":
 		if _last_cooked_order.is_empty():
-			_add_body(list_vbox, "W tej partii nie wydano jeszcze żadnego dania.\nPrzełącz zakładkę na „BAZA PRZEPISÓW”, aby przejrzeć wszystkie 21 receptur Robsa!", Color("#cbd5e1"), 15, HORIZONTAL_ALIGNMENT_CENTER)
+			_add_body(list_vbox, "W tej partii nie wydano jeszcze żadnego dania.\nPrzełącz zakładkę na „BAZA PRZEPISÓW”, aby przejrzeć wszystkie receptury Robsa!", Color("#cbd5e1"), 15, HORIZONTAL_ALIGNMENT_CENTER)
 		else:
 			for dish_id in _last_cooked_order:
 				var dish := Recipes.get_dish_by_id(dish_id)
@@ -307,7 +308,7 @@ func show_cookbook(return_to: String, tab: String = "run") -> void:
 					var cnt := int(_last_cooked_counts.get(dish_id, 1))
 					_add_recipe_card(list_vbox, dish, cnt)
 	else:
-		for dish in Recipes.DISHES:
+		for dish in all_dishes:
 			var cnt := int(_last_cooked_counts.get(str(dish["id"]), 0))
 			_add_recipe_card(list_vbox, dish, cnt)
 
@@ -328,7 +329,13 @@ func _on_cookbook_back() -> void:
 
 
 func _add_recipe_card(parent: VBoxContainer, dish: Dictionary, cooked_count: int) -> void:
-	var card := _make_card(Color("#f4ebd0"), Color("#6b563c"), 2, 8)
+	var is_bonus := bool(dish.get("bonus", false))
+	var card := _make_card(
+		Color("#fff6d6") if is_bonus else Color("#f4ebd0"),
+		Color("#e09f00") if is_bonus else Color("#6b563c"),
+		3 if is_bonus else 2,
+		8
+	)
 	parent.add_child(card)
 	var vbox := _add_card_vbox(card, 6)
 
@@ -338,17 +345,20 @@ func _add_recipe_card(parent: VBoxContainer, dish: Dictionary, cooked_count: int
 	vbox.add_child(top)
 
 	var name_lbl := Label.new()
-	name_lbl.text = str(dish["name"])
+	name_lbl.text = ("★ " if is_bonus else "") + str(dish["name"])
 	name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	name_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	name_lbl.add_theme_font_size_override("font_size", 15)
-	name_lbl.add_theme_color_override("font_color", Color("#1e293b"))
+	name_lbl.add_theme_color_override("font_color", Color("#7c2d12") if is_bonus else Color("#1e293b"))
 	top.add_child(name_lbl)
 
 	var badge := Label.new()
 	if cooked_count > 0:
-		badge.text = "WYKONANO ×%d" % cooked_count
-		badge.add_theme_color_override("font_color", Color("#166534"))
+		badge.text = ("★ POPISOWE ×%d" % cooked_count) if is_bonus else ("WYKONANO ×%d" % cooked_count)
+		badge.add_theme_color_override("font_color", Color("#b45309") if is_bonus else Color("#166534"))
+	elif is_bonus:
+		badge.text = "★ BONUS • %d PKT" % int(dish["points"])
+		badge.add_theme_color_override("font_color", Color("#b45309"))
 	else:
 		badge.text = "POZ. %d • %d PKT" % [int(dish["tier"]), int(dish["points"])]
 		badge.add_theme_color_override("font_color", Color("#9a3412"))
@@ -423,12 +433,12 @@ func _add_subtitle(text: String, col: Color, font_size: int) -> void:
 func _add_center_image(tex: Texture2D, sz: Vector2) -> void:
 	var center := CenterContainer.new()
 	_root_vbox.add_child(center)
-	var tr := TextureRect.new()
-	tr.texture = tex
-	tr.custom_minimum_size = sz
-	tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	center.add_child(tr)
+	var tex_rect := TextureRect.new()
+	tex_rect.texture = tex
+	tex_rect.custom_minimum_size = sz
+	tex_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	tex_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	center.add_child(tex_rect)
 
 
 func _add_body(parent: Control, text: String, col: Color, font_size: int, align: HorizontalAlignment) -> void:
