@@ -35,6 +35,7 @@ const WRONG_INGREDIENTS_PER_HEART := 10
 
 # Game state
 var _playing: bool = false
+var _waiting_first_input: bool = false
 var _elapsed_play_time: float = 0.0
 var _serve_countdown: float = SERVE_DEADLINE
 var _last_tick_sec: int = 10
@@ -49,6 +50,13 @@ var _score: int = 0
 var _best_score: int = 0
 var _dishes_served: int = 0
 var _combo: int = 0
+var _bonus_streak: int = 0
+var _bonus_mode: bool = false
+var _bonus_dish_idx: int = 0
+var _bonus_step_idx: int = 0
+var _bonus_points_earned: int = 0
+var _bonus_banner_timer: float = 0.0
+var _bonus_input_lock: float = 0.0
 var _level: int = 1
 var _lives: int = 3
 var _max_lives: int = 3
@@ -70,6 +78,7 @@ var _fx_layer: Node2D
 var _ui_layer: CanvasLayer
 
 # HUD references
+var _header_title: Label
 var _recipe_name_label: Label
 var _recipe_steps_box: HBoxContainer
 var _recipe_pot_icon: TextureRect
@@ -86,6 +95,10 @@ var _left_cab_val: Label
 var _right_cab_plus: Label
 var _right_cab_minus: Label
 var _status_label: Label
+var _bonus_banner: PanelContainer
+var _bonus_banner_title: Label
+var _bonus_banner_sub: Label
+var _bonus_banner_hint: Label
 var _serve_btn: Button
 var _trash_btn: Button
 var _pause_btn: Button
@@ -170,14 +183,14 @@ func _build_ui() -> void:
 	_pause_btn.pressed.connect(_on_pause_pressed)
 	header.add_child(_pause_btn)
 
-	var title := Label.new()
-	title.text = "KUCHNIA ROBSA • ECHO3"
-	title.position = Vector2(60, 8)
-	title.size = Vector2(364, 26)
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 17)
-	title.add_theme_color_override("font_color", Color("#f8f9fa"))
-	header.add_child(title)
+	_header_title = Label.new()
+	_header_title.text = "KUCHNIA ROBSA • ECHO3"
+	_header_title.position = Vector2(60, 8)
+	_header_title.size = Vector2(364, 26)
+	_header_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_header_title.add_theme_font_size_override("font_size", 17)
+	_header_title.add_theme_color_override("font_color", Color("#f8f9fa"))
+	header.add_child(_header_title)
 
 	_mus_btn = Button.new()
 	_mus_btn.text = "MUS"
@@ -477,12 +490,62 @@ func _build_ui() -> void:
 	_serve_btn.pressed.connect(_on_serve_pressed)
 	bottom_bar.add_child(_serve_btn)
 
+	# 6b. Big dramatic PERFEKCYJNY OBIAD / BONUS banner (sits above kitchen, below full-screen overlays)
+	_bonus_banner = PanelContainer.new()
+	_bonus_banner.position = Vector2(18, 360)
+	_bonus_banner.size = Vector2(VIEW_W - 36, 178)
+	_bonus_banner.visible = false
+	_bonus_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var bb_sb := _make_box(Color(0.12, 0.16, 0.24, 0.96), Color("#ffd43b"), 4, 14)
+	bb_sb.content_margin_left = 14
+	bb_sb.content_margin_right = 14
+	bb_sb.content_margin_top = 12
+	bb_sb.content_margin_bottom = 12
+	_bonus_banner.add_theme_stylebox_override("panel", bb_sb)
+	root.add_child(_bonus_banner)
+
+	var bb_vbox := VBoxContainer.new()
+	bb_vbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	bb_vbox.add_theme_constant_override("separation", 6)
+	bb_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_bonus_banner.add_child(bb_vbox)
+
+	_bonus_banner_title = Label.new()
+	_bonus_banner_title.text = "PERFEKCYJNY OBIAD!"
+	_bonus_banner_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_bonus_banner_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_bonus_banner_title.add_theme_font_size_override("font_size", 32)
+	_bonus_banner_title.add_theme_color_override("font_color", Color("#ffd43b"))
+	_bonus_banner_title.add_theme_color_override("font_outline_color", Color("#0a0f16"))
+	_bonus_banner_title.add_theme_constant_override("outline_size", 5)
+	_bonus_banner_title.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bb_vbox.add_child(_bonus_banner_title)
+
+	_bonus_banner_sub = Label.new()
+	_bonus_banner_sub.text = "WYKONAJ DANIE POPISOWE ROBSA!"
+	_bonus_banner_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_bonus_banner_sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_bonus_banner_sub.add_theme_font_size_override("font_size", 18)
+	_bonus_banner_sub.add_theme_color_override("font_color", Color("#f06449"))
+	_bonus_banner_sub.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bb_vbox.add_child(_bonus_banner_sub)
+
+	_bonus_banner_hint = Label.new()
+	_bonus_banner_hint.text = "4 dania pod rząd • 1 błąd kończy bonus (bez utraty serc!)"
+	_bonus_banner_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_bonus_banner_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_bonus_banner_hint.add_theme_font_size_override("font_size", 13)
+	_bonus_banner_hint.add_theme_color_override("font_color", Color("#63e6be"))
+	_bonus_banner_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bb_vbox.add_child(_bonus_banner_hint)
+
 	# 7. Full-screen Overlays (Start, Pause, Level Up Crew Comm, Game Over Summary, Recipe Cookbook)
 	_overlays = GameOverlays.new()
 	_overlays.setup(_ing_textures, _tex_heart_full)
 	_overlays.start_requested.connect(_start_new_game)
 	_overlays.resume_level_requested.connect(_resume_after_level_up)
 	_overlays.resume_pause_requested.connect(_resume_from_pause)
+	_overlays.resume_bonus_requested.connect(_resume_from_bonus_summary)
 	_overlays.restart_requested.connect(_start_new_game)
 	root.add_child(_overlays)
 
@@ -549,13 +612,19 @@ func _on_ingredient_gui_input(ing_id: String, event: InputEvent) -> void:
 				var drop_pos := get_viewport().get_mouse_position()
 				_drag_sprite.visible = false
 				if _is_dragging:
-					var target_idx := _find_pot_at_point(drop_pos)
-					if target_idx >= 0:
-						_select_pot(target_idx)
-						_apply_ingredient_to_pot(ing_id, target_idx)
+					if _bonus_mode:
+						_handle_bonus_ingredient(ing_id)
+					else:
+						var target_idx := _find_pot_at_point(drop_pos)
+						if target_idx >= 0:
+							_select_pot(target_idx)
+							_apply_ingredient_to_pot(ing_id, target_idx)
 				else:
 					# Quick tap!
-					_apply_ingredient_smart(ing_id)
+					if _bonus_mode:
+						_handle_bonus_ingredient(ing_id)
+					else:
+						_apply_ingredient_smart(ing_id)
 				_dragging_ing = ""
 				_is_dragging = false
 
@@ -585,15 +654,31 @@ func _input(event: InputEvent) -> void:
 			_drag_sprite.visible = false
 			if _is_dragging:
 				_is_dragging = false
-				var target_idx := _find_pot_at_point(drop_pos)
-				if target_idx >= 0:
-					_select_pot(target_idx)
-					_apply_ingredient_to_pot(ing, target_idx)
+				if _bonus_mode:
+					_handle_bonus_ingredient(ing)
+				else:
+					var target_idx := _find_pot_at_point(drop_pos)
+					if target_idx >= 0:
+						_select_pot(target_idx)
+						_apply_ingredient_to_pot(ing, target_idx)
 			else:
-				_apply_ingredient_smart(ing)
+				if _bonus_mode:
+					_handle_bonus_ingredient(ing)
+				else:
+					_apply_ingredient_smart(ing)
 
 	# Helpful desktop keyboard shortcuts
 	if event is InputEventKey and event.pressed and not event.echo:
+		if _bonus_mode:
+			match event.keycode:
+				KEY_ESCAPE: _on_pause_pressed()
+				KEY_Q: _handle_bonus_ingredient("meat")
+				KEY_A: _handle_bonus_ingredient("veg")
+				KEY_Z: _handle_bonus_ingredient("fruit")
+				KEY_P: _handle_bonus_ingredient("water")
+				KEY_L: _handle_bonus_ingredient("sugar")
+				KEY_COMMA, KEY_LESS: _handle_bonus_ingredient("spices")
+			return
 		match event.keycode:
 			KEY_ESCAPE: _on_pause_pressed()
 			KEY_1: _on_pot_tapped(0)
@@ -641,8 +726,20 @@ func _on_pause_pressed() -> void:
 
 func _resume_from_pause() -> void:
 	_overlays.hide_overlay()
-	_set_all_pots_paused(false)
+	_set_all_pots_paused(_bonus_mode or _waiting_first_input)
 	_playing = true
+	_sfx.resume_music()
+
+
+func _resume_from_bonus_summary() -> void:
+	_overlays.hide_overlay()
+	_waiting_first_input = true
+	_reset_serve_countdown()
+	_set_all_pots_paused(true)
+	_playing = true
+	_select_next_active_pot()
+	_update_hud()
+	_status_label.text = "KLIKNIJ PIERWSZY SKŁADNIK, ABY URUCHOMIĆ CZAS!"
 	_sfx.resume_music()
 
 
@@ -680,6 +777,7 @@ func _show_level_up_overlay() -> void:
 func _resume_after_level_up() -> void:
 	_overlays.hide_overlay()
 	_elapsed_play_time = 0.0
+	_waiting_first_input = true
 	_reset_serve_countdown()
 	_spawn_timer = 0.35
 	_playing = true
@@ -688,7 +786,7 @@ func _resume_after_level_up() -> void:
 	_sync_unlocked_burners()
 	for pot in _pots:
 		pot.clear_pot()
-		pot.paused = false
+		pot.paused = true
 
 	_next_recipe = Recipes.pick_recipe(_level)
 	var initial_orders := mini(_max_active_pots(), 3)
@@ -696,6 +794,7 @@ func _resume_after_level_up() -> void:
 		_spawn_order_into_pot(i)
 	_select_pot(0)
 	_update_hud()
+	_status_label.text = "KLIKNIJ PIERWSZY SKŁADNIK, ABY URUCHOMIĆ CZAS!"
 	_sfx.set_burning_count(0)
 	var base_bpm := 116.0 + float(mini(_level - 1, 5)) * 4.0
 	_sfx.start_music(base_bpm)
@@ -722,9 +821,20 @@ func _start_new_game() -> void:
 	_cooked_counts.clear()
 	_cooked_order.clear()
 	_combo = 0
+	_bonus_streak = 0
+	_bonus_mode = false
+	_bonus_dish_idx = 0
+	_bonus_step_idx = 0
+	_bonus_points_earned = 0
+	_bonus_banner_timer = 0.0
+	_bonus_input_lock = 0.0
+	_bonus_banner.visible = false
+	_header_title.text = "KUCHNIA ROBSA • ECHO3"
+	_header_title.add_theme_color_override("font_color", Color("#f8f9fa"))
 	_level = 1
 	_lives = _max_lives
 	_spawn_timer = 0.4
+	_waiting_first_input = true
 	_reset_serve_countdown()
 	_playing = true
 
@@ -732,14 +842,15 @@ func _start_new_game() -> void:
 	_sync_unlocked_burners()
 	for pot in _pots:
 		pot.clear_pot()
-		pot.paused = false
+		pot.paused = true
 
 	_next_recipe = Recipes.pick_recipe(_level)
-	# Level 1 starts with 2 active burners (#1 and #2)
+	# Level 1 starts with 2 active burners (#1 and #2); timers start on FIRST ingredient click!
 	_spawn_order_into_pot(0)
 	_spawn_order_into_pot(1)
 	_select_pot(0)
 	_update_hud()
+	_status_label.text = "KLIKNIJ PIERWSZY SKŁADNIK, ABY URUCHOMIĆ CZAS!"
 	_sfx.set_burning_count(0)
 	_sfx.start_music(116.0)
 	_sfx.play("levelup")
@@ -794,6 +905,26 @@ func _process(delta: float) -> void:
 	queue_redraw()
 
 	if not _playing:
+		return
+
+	if _bonus_banner_timer > 0.0:
+		_bonus_banner_timer = maxf(0.0, _bonus_banner_timer - delta)
+		if _bonus_banner_timer <= 0.0:
+			_bonus_banner.visible = false
+
+	if _bonus_input_lock > 0.0:
+		_bonus_input_lock = maxf(0.0, _bonus_input_lock - delta)
+
+	if _bonus_mode:
+		_robs.is_panicking = false
+		_sfx.set_burning_count(0)
+		var fever_bpm := 134.0 + minf(36.0, _elapsed_play_time * 0.25) + float(_level - 1) * 4.5
+		_sfx.set_music_bpm(fever_bpm)
+		_serve_btn.modulate = Color(0.65, 0.7, 0.75)
+		return
+
+	if _waiting_first_input:
+		_update_countdown_display()
 		return
 
 	_elapsed_play_time += delta
@@ -882,7 +1013,7 @@ func _select_pot(pot_idx: int) -> void:
 
 
 func _on_pot_tapped(pot_idx: int) -> void:
-	if not _playing:
+	if not _playing or _bonus_mode:
 		return
 	var pot: PotStation = _pots[pot_idx]
 	if not pot.unlocked:
@@ -933,6 +1064,10 @@ func _apply_ingredient_to_pot(ing_id: String, pot_idx: int) -> void:
 	var pot: PotStation = _pots[pot_idx]
 	if not pot.unlocked:
 		return
+	if _waiting_first_input:
+		_waiting_first_input = false
+		_set_all_pots_paused(false)
+		_update_countdown_display()
 	_robs.dash_to_pot(pot.position, pot_idx)
 
 	var res := pot.try_add_ingredient(ing_id)
@@ -949,6 +1084,7 @@ func _apply_ingredient_to_pot(ing_id: String, pot_idx: int) -> void:
 		"wrong":
 			_wrong_ingredients += 1
 			_combo = 0
+			_bonus_streak = 0
 			var misses_in_cycle := _wrong_ingredients % WRONG_INGREDIENTS_PER_HEART
 			if misses_in_cycle == 0:
 				_lose_heart(
@@ -973,7 +1109,7 @@ func _apply_ingredient_to_pot(ing_id: String, pot_idx: int) -> void:
 
 
 func _on_serve_pressed() -> void:
-	if not _playing:
+	if not _playing or _bonus_mode:
 		return
 	# Prefer selected pot if ready, else serve the hottest ready pot!
 	if _pots[_selected_pot].can_serve():
@@ -997,10 +1133,14 @@ func _serve_pot(pot_idx: int) -> void:
 	var pot: PotStation = _pots[pot_idx]
 	if not pot.can_serve():
 		return
+	if _waiting_first_input:
+		_waiting_first_input = false
+		_set_all_pots_paused(false)
 	var dish_id := str(pot.recipe.get("id", ""))
 	var dish_name := str(pot.recipe.get("name", "DANIE"))
 	var base_pts := int(pot.recipe.get("points", 120))
 	_combo += 1
+	_bonus_streak += 1
 	var bonus := (_combo - 1) * 25
 	var total := base_pts + bonus
 	_score += total
@@ -1036,12 +1176,128 @@ func _serve_pot(pot_idx: int) -> void:
 		_show_level_up_overlay()
 		return
 
+	# Trigger DANIE POPISOWE ROBSA whenever combo streak exceeds 5 (6+ in a row)!
+	if _bonus_streak > 5:
+		_start_bonus_mode()
+		return
+
 	_select_next_active_pot()
 	_update_hud()
 
 
+func _start_bonus_mode() -> void:
+	_bonus_mode = true
+	_bonus_dish_idx = 0
+	_bonus_step_idx = 0
+	_bonus_points_earned = 0
+	_bonus_input_lock = 0.55
+	_set_all_pots_paused(true)
+	_sfx.set_burning_count(0)
+	_sfx.play("bonus_start")
+
+	_header_title.text = "★ DANIE POPISOWE ROBSA ★"
+	_header_title.add_theme_color_override("font_color", Color("#ffd43b"))
+
+	_show_bonus_banner(
+		"PERFEKCYJNY OBIAD!",
+		"WYKONAJ DANIE POPISOWE ROBSA!",
+		"4 dania pod rząd (Q→A→Z, Z→A→Q, P→L→<, <→L→P)\n1 pomyłka kończy bonus — bez utraty serc!",
+		2.0
+	)
+	_robs.reset_to_home()
+	_robs.celebrate()
+	_update_hud()
+
+
+func _show_bonus_banner(title_txt: String, sub_txt: String, hint_txt: String, duration: float) -> void:
+	_bonus_banner_title.text = title_txt
+	_bonus_banner_sub.text = sub_txt
+	_bonus_banner_hint.text = hint_txt
+	_bonus_banner.visible = true
+	_bonus_banner_timer = duration
+
+
+func _handle_bonus_ingredient(ing_id: String) -> void:
+	if not _bonus_mode or _bonus_input_lock > 0.0:
+		return
+	# Hide intro banner immediately on first deliberate input so fast players aren't blocked
+	if _bonus_banner.visible:
+		_bonus_banner.visible = false
+		_bonus_banner_timer = 0.0
+
+	var dish: Dictionary = Recipes.BONUS_DISHES[_bonus_dish_idx]
+	var steps: Array = dish["steps"]
+	var expected: String = str(steps[_bonus_step_idx])
+	var target_pot_idx := _bonus_dish_idx % 4
+	var target_pos: Vector2 = POT_POSITIONS[target_pot_idx]
+
+	_robs.dash_to_pot(target_pos, target_pot_idx)
+
+	if ing_id == expected:
+		_sfx.play("plop")
+		_spawn_flying_ingredient(ing_id, target_pos)
+		var info := Recipes.get_ingredient(ing_id)
+		_spawn_popup(target_pos + Vector2(0, -32), "★ " + str(info["short"]), Color("#ffd43b"))
+		_bonus_step_idx += 1
+
+		if _bonus_step_idx >= steps.size():
+			# Completed one of the 4 signature dishes!
+			var pts := int(dish["points"])
+			_score += pts
+			_bonus_points_earned += pts
+			var dish_id := str(dish["id"])
+			if not _cooked_counts.has(dish_id):
+				_cooked_order.append(dish_id)
+				_cooked_counts[dish_id] = 1
+			else:
+				_cooked_counts[dish_id] = int(_cooked_counts[dish_id]) + 1
+
+			_robs.celebrate()
+			_sfx.play("serve")
+			_spawn_popup(Vector2(270, 340), "★ %s +%d PKT! ★" % [str(dish["name"]), pts], Color("#69db7c"))
+
+			_bonus_dish_idx += 1
+			_bonus_step_idx = 0
+
+			if _bonus_dish_idx >= Recipes.BONUS_DISHES.size():
+				# ALL 4 BONUS DISHES COMPLETED PERFECTLY!
+				var grand_bonus := 400
+				_score += grand_bonus
+				_bonus_points_earned += grand_bonus
+				_end_bonus_mode(true)
+				return
+		_update_hud()
+	else:
+		# Any single wrong ingredient ends bonus immediately — NO heart lost, keep earned bonus points!
+		_end_bonus_mode(false)
+
+
+func _end_bonus_mode(completed_all: bool) -> void:
+	var dishes_done := _bonus_dish_idx
+	_bonus_mode = false
+	_bonus_streak = 0
+	_playing = false
+	_bonus_banner.visible = false
+	_bonus_banner_timer = 0.0
+	_header_title.text = "KUCHNIA ROBSA • ECHO3"
+	_header_title.add_theme_color_override("font_color", Color("#f8f9fa"))
+	_set_all_pots_paused(true)
+	_sfx.pause_music()
+	_sfx.set_burning_count(0)
+
+	if completed_all:
+		_sfx.play("bonus_win")
+		_robs.celebrate()
+	else:
+		_sfx.play("bonus_fail")
+		_screen_shake = 0.35
+
+	_update_hud()
+	_overlays.show_bonus_summary(completed_all, dishes_done, _bonus_points_earned, _score)
+
+
 func _on_trash_pressed() -> void:
-	if not _playing:
+	if not _playing or _bonus_mode:
 		return
 	# Prioritize any BURNT pot, else clear selected pot
 	for i in 6:
@@ -1096,6 +1352,7 @@ func _lose_heart(popup_pos: Vector2, popup_text: String, status_text: String, sh
 	_sfx.play("burn")
 	_robs.react_fail()
 	_combo = 0
+	_bonus_streak = 0
 	_lives = maxi(0, _lives - 1)
 	_hearts_lost_total += 1
 	_screen_shake = shake
@@ -1131,6 +1388,12 @@ func _update_countdown_display() -> void:
 	if _countdown_label == null or _countdown_bar_fill == null:
 		return
 	var limit := _current_serve_deadline()
+	if _waiting_first_input:
+		_countdown_label.text = "START: %04.1fs" % _serve_countdown
+		_countdown_bar_fill.size.x = 154.0
+		_countdown_label.add_theme_color_override("font_color", Color("#63e6be"))
+		_countdown_bar_fill.color = Color("#63e6be")
+		return
 	_countdown_label.text = "CZAS: %04.1fs" % _serve_countdown
 	var frac := clampf(_serve_countdown / limit, 0.0, 1.0)
 	_countdown_bar_fill.size.x = 154.0 * frac
@@ -1255,7 +1518,60 @@ func _update_hud() -> void:
 		_right_cab_plus.text = "+%d" % _hearts_gained_total
 		_right_cab_minus.text = "-%d" % _hearts_lost_total
 
-	# Next dish & combo
+	# Next dish & combo (or active DANIE POPISOWE ROBSA HUD!)
+	if _bonus_mode and _bonus_dish_idx < Recipes.BONUS_DISHES.size():
+		var bdish: Dictionary = Recipes.BONUS_DISHES[_bonus_dish_idx]
+		_next_label.text = "★ POPISOWE %d/4 • KOLEJNOŚĆ: %s" % [_bonus_dish_idx + 1, str(bdish.get("keys_hint", ""))]
+		_combo_label.text = "BONUS +%d" % _bonus_points_earned
+
+		# Display BONUS progress in the LCD screen between cabinets
+		if _countdown_label != null and _countdown_bar_fill != null:
+			_countdown_label.text = "BONUS: %d/4" % (_bonus_dish_idx + 1)
+			_countdown_label.add_theme_color_override("font_color", Color("#ffd43b"))
+			_countdown_bar_fill.size.x = 154.0 * (float(_bonus_dish_idx) / float(Recipes.BONUS_DISHES.size()))
+			_countdown_bar_fill.color = Color("#ffd43b")
+
+		# Recipe card displays the active bonus dish & its 3 sequential steps
+		for c in _recipe_steps_box.get_children():
+			c.queue_free()
+		_recipe_name_label.text = "★ %d/4 %s" % [_bonus_dish_idx + 1, str(bdish["name"])]
+		var bsteps: Array = bdish["steps"]
+		_recipe_steps_box.add_theme_constant_override("separation", 8)
+		for i in bsteps.size():
+			var ing_id := str(bsteps[i])
+			var slot := PanelContainer.new()
+			slot.custom_minimum_size = Vector2(48, 48)
+			var is_done := i < _bonus_step_idx
+			var is_next := i == _bonus_step_idx
+			var bg := Color("#c6f6d5") if is_done else (Color("#fff3bf") if is_next else Color("#efe5c8"))
+			var border := Color("#2f9e44") if is_done else (Color("#f06449") if is_next else Color("#b8a88a"))
+			slot.add_theme_stylebox_override("panel", _make_box(bg, border, 3 if is_next else 2, 6))
+
+			var tex := TextureRect.new()
+			tex.texture = _ing_textures[ing_id]
+			tex.custom_minimum_size = Vector2(36, 36)
+			tex.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			tex.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			tex.modulate = Color(1, 1, 1, 0.45) if is_done else Color.WHITE
+			slot.add_child(tex)
+			_recipe_steps_box.add_child(slot)
+
+			if i < bsteps.size() - 1:
+				var arr := Label.new()
+				arr.text = "→"
+				arr.add_theme_font_size_override("font_size", 16)
+				arr.add_theme_color_override("font_color", Color("#9a3412"))
+				arr.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+				_recipe_steps_box.add_child(arr)
+
+		var next_ing := str(bsteps[_bonus_step_idx])
+		_status_label.text = "★ DANIE POPISOWE %d/4 — WCIŚNIJ: %s (%s) ★" % [
+			_bonus_dish_idx + 1,
+			str(Recipes.get_ingredient(next_ing)["name"]),
+			str(bdish.get("keys_hint", ""))
+		]
+		return
+
 	if not _next_recipe.is_empty():
 		_next_label.text = "NASTĘPNE: %s" % str(_next_recipe["name"])
 	_combo_label.text = ("COMBO x%d!" % _combo) if _combo >= 2 else ""
@@ -1346,8 +1662,9 @@ func _draw() -> void:
 	# 4. Central steel 6-burner stove island
 	var island := Rect2(114, 314, 312, 466)
 	draw_rect(Rect2(island.position + Vector2(0, 8), island.size), Color(0, 0, 0, 0.2))
-	draw_rect(island, Color("#cfd8e3"))
-	draw_rect(island, Color("#334155"), false, 4.0)
+	draw_rect(island, Color("#e8dcc0") if _bonus_mode else Color("#cfd8e3"))
+	var border_col := Color("#ffd43b") if (_bonus_mode and fmod(Time.get_ticks_msec() * 0.008, 1.0) > 0.4) else (Color("#f06449") if _bonus_mode else Color("#334155"))
+	draw_rect(island, border_col, false, 6.0 if _bonus_mode else 4.0)
 	# Front steel control skirt at bottom of stove
 	draw_rect(Rect2(114, 744, 312, 36), Color("#8c9eb3"))
 	draw_rect(Rect2(114, 744, 312, 36), Color("#334155"), false, 3.0)
