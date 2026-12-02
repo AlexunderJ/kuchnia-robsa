@@ -4,7 +4,7 @@
 // Incrementing CACHE_VERSION will kick off the install event and force
 // previously cached resources to be updated from the network.
 /** @type {string} */
-const CACHE_VERSION = '1796185440|5926435';
+const CACHE_VERSION = '1796188641|6444379';
 /** @type {string} */
 const CACHE_PREFIX = 'Kuchnia Robsa-sw-cache-';
 const CACHE_NAME = CACHE_PREFIX + CACHE_VERSION;
