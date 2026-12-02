@@ -35,6 +35,7 @@ const WRONG_INGREDIENTS_PER_HEART := 10
 
 # Game state
 var _playing: bool = false
+var _waiting_first_input: bool = false
 var _elapsed_play_time: float = 0.0
 var _serve_countdown: float = SERVE_DEADLINE
 var _last_tick_sec: int = 10
@@ -544,6 +545,7 @@ func _build_ui() -> void:
 	_overlays.start_requested.connect(_start_new_game)
 	_overlays.resume_level_requested.connect(_resume_after_level_up)
 	_overlays.resume_pause_requested.connect(_resume_from_pause)
+	_overlays.resume_bonus_requested.connect(_resume_from_bonus_summary)
 	_overlays.restart_requested.connect(_start_new_game)
 	root.add_child(_overlays)
 
@@ -724,8 +726,20 @@ func _on_pause_pressed() -> void:
 
 func _resume_from_pause() -> void:
 	_overlays.hide_overlay()
-	_set_all_pots_paused(_bonus_mode)
+	_set_all_pots_paused(_bonus_mode or _waiting_first_input)
 	_playing = true
+	_sfx.resume_music()
+
+
+func _resume_from_bonus_summary() -> void:
+	_overlays.hide_overlay()
+	_waiting_first_input = true
+	_reset_serve_countdown()
+	_set_all_pots_paused(true)
+	_playing = true
+	_select_next_active_pot()
+	_update_hud()
+	_status_label.text = "KLIKNIJ PIERWSZY SKŁADNIK, ABY URUCHOMIĆ CZAS!"
 	_sfx.resume_music()
 
 
@@ -763,6 +777,7 @@ func _show_level_up_overlay() -> void:
 func _resume_after_level_up() -> void:
 	_overlays.hide_overlay()
 	_elapsed_play_time = 0.0
+	_waiting_first_input = true
 	_reset_serve_countdown()
 	_spawn_timer = 0.35
 	_playing = true
@@ -771,7 +786,7 @@ func _resume_after_level_up() -> void:
 	_sync_unlocked_burners()
 	for pot in _pots:
 		pot.clear_pot()
-		pot.paused = false
+		pot.paused = true
 
 	_next_recipe = Recipes.pick_recipe(_level)
 	var initial_orders := mini(_max_active_pots(), 3)
@@ -779,6 +794,7 @@ func _resume_after_level_up() -> void:
 		_spawn_order_into_pot(i)
 	_select_pot(0)
 	_update_hud()
+	_status_label.text = "KLIKNIJ PIERWSZY SKŁADNIK, ABY URUCHOMIĆ CZAS!"
 	_sfx.set_burning_count(0)
 	var base_bpm := 116.0 + float(mini(_level - 1, 5)) * 4.0
 	_sfx.start_music(base_bpm)
@@ -818,6 +834,7 @@ func _start_new_game() -> void:
 	_level = 1
 	_lives = _max_lives
 	_spawn_timer = 0.4
+	_waiting_first_input = true
 	_reset_serve_countdown()
 	_playing = true
 
@@ -825,14 +842,15 @@ func _start_new_game() -> void:
 	_sync_unlocked_burners()
 	for pot in _pots:
 		pot.clear_pot()
-		pot.paused = false
+		pot.paused = true
 
 	_next_recipe = Recipes.pick_recipe(_level)
-	# Level 1 starts with 2 active burners (#1 and #2)
+	# Level 1 starts with 2 active burners (#1 and #2); timers start on FIRST ingredient click!
 	_spawn_order_into_pot(0)
 	_spawn_order_into_pot(1)
 	_select_pot(0)
 	_update_hud()
+	_status_label.text = "KLIKNIJ PIERWSZY SKŁADNIK, ABY URUCHOMIĆ CZAS!"
 	_sfx.set_burning_count(0)
 	_sfx.start_music(116.0)
 	_sfx.play("levelup")
@@ -903,6 +921,10 @@ func _process(delta: float) -> void:
 		var fever_bpm := 134.0 + minf(36.0, _elapsed_play_time * 0.25) + float(_level - 1) * 4.5
 		_sfx.set_music_bpm(fever_bpm)
 		_serve_btn.modulate = Color(0.65, 0.7, 0.75)
+		return
+
+	if _waiting_first_input:
+		_update_countdown_display()
 		return
 
 	_elapsed_play_time += delta
@@ -1042,6 +1064,10 @@ func _apply_ingredient_to_pot(ing_id: String, pot_idx: int) -> void:
 	var pot: PotStation = _pots[pot_idx]
 	if not pot.unlocked:
 		return
+	if _waiting_first_input:
+		_waiting_first_input = false
+		_set_all_pots_paused(false)
+		_update_countdown_display()
 	_robs.dash_to_pot(pot.position, pot_idx)
 
 	var res := pot.try_add_ingredient(ing_id)
@@ -1107,6 +1133,9 @@ func _serve_pot(pot_idx: int) -> void:
 	var pot: PotStation = _pots[pot_idx]
 	if not pot.can_serve():
 		return
+	if _waiting_first_input:
+		_waiting_first_input = false
+		_set_all_pots_paused(false)
 	var dish_id := str(pot.recipe.get("id", ""))
 	var dish_name := str(pot.recipe.get("name", "DANIE"))
 	var base_pts := int(pot.recipe.get("points", 120))
@@ -1244,36 +1273,27 @@ func _handle_bonus_ingredient(ing_id: String) -> void:
 
 
 func _end_bonus_mode(completed_all: bool) -> void:
+	var dishes_done := _bonus_dish_idx
 	_bonus_mode = false
 	_bonus_streak = 0
+	_playing = false
+	_bonus_banner.visible = false
+	_bonus_banner_timer = 0.0
 	_header_title.text = "KUCHNIA ROBSA • ECHO3"
 	_header_title.add_theme_color_override("font_color", Color("#f8f9fa"))
-	_set_all_pots_paused(false)
-	_reset_serve_countdown()
+	_set_all_pots_paused(true)
+	_sfx.pause_music()
+	_sfx.set_burning_count(0)
 
 	if completed_all:
 		_sfx.play("bonus_win")
 		_robs.celebrate()
-		_show_bonus_banner(
-			"MISTRZ POPISOWY 4/4!",
-			"ZDOBYTO +%d PKT BONUSU!" % _bonus_points_earned,
-			"Wszystkie 4 dania popisowe wykonane bezbłędnie! Wracasz do kambuza!",
-			2.1
-		)
-		_status_label.text = "★ PERFEKCYJNE DANIE POPISOWE! +%d PKT! ★" % _bonus_points_earned
 	else:
 		_sfx.play("bonus_fail")
 		_screen_shake = 0.35
-		_show_bonus_banner(
-			"KONIEC BONUSU!",
-			"POMYŁKA W SKŁADNIKU — BEZ UTRATY SERC!",
-			"Zachowujesz zdobyte +%d PKT i wracasz do normalnego trybu." % _bonus_points_earned,
-			1.6
-		)
-		_status_label.text = "KONIEC BONUSU (+%d PKT) — POWRÓT DO NORMALNEJ GRY!" % _bonus_points_earned
 
-	_select_next_active_pot()
 	_update_hud()
+	_overlays.show_bonus_summary(completed_all, dishes_done, _bonus_points_earned, _score)
 
 
 func _on_trash_pressed() -> void:
@@ -1368,6 +1388,12 @@ func _update_countdown_display() -> void:
 	if _countdown_label == null or _countdown_bar_fill == null:
 		return
 	var limit := _current_serve_deadline()
+	if _waiting_first_input:
+		_countdown_label.text = "START: %04.1fs" % _serve_countdown
+		_countdown_bar_fill.size.x = 154.0
+		_countdown_label.add_theme_color_override("font_color", Color("#63e6be"))
+		_countdown_bar_fill.color = Color("#63e6be")
+		return
 	_countdown_label.text = "CZAS: %04.1fs" % _serve_countdown
 	var frac := clampf(_serve_countdown / limit, 0.0, 1.0)
 	_countdown_bar_fill.size.x = 154.0 * frac

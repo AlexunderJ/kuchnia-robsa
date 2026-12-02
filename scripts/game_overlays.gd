@@ -4,6 +4,7 @@ extends Control
 signal start_requested()
 signal resume_level_requested()
 signal resume_pause_requested()
+signal resume_bonus_requested()
 signal restart_requested()
 
 const ROBS_CORAL := Color("#f06449")
@@ -75,6 +76,8 @@ func trigger_primary_action() -> void:
 			resume_level_requested.emit()
 		"pause":
 			resume_pause_requested.emit()
+		"bonus_summary":
+			resume_bonus_requested.emit()
 		"game_over":
 			restart_requested.emit()
 
@@ -189,6 +192,61 @@ func show_level_up(level: int, burners: int, deadline_sec: int, dishes_served: i
 	var next_btn := _make_button("GRAMY DALEJ! (%d/6 PALNIKÓW)" % burners, Color("#38a14c"), Color("#184f20"), 20, 66)
 	next_btn.pressed.connect(func() -> void: resume_level_requested.emit())
 	_root_vbox.add_child(next_btn)
+
+
+func show_bonus_summary(completed_all: bool, dishes_done: int, bonus_points: int, total_score: int) -> void:
+	_mode = "bonus_summary"
+	visible = true
+	_clear_content()
+
+	if completed_all:
+		_add_title("MISTRZ POPISOWY!", GOLD, 32)
+		_add_subtitle("DANIE POPISOWE ROBSA • 4/4 PERFEKCYJNIE!", Color("#63e6be"), 14)
+		_add_center_image(_tex_robs_win, Vector2(156, 156))
+	else:
+		_add_title("KONIEC BONUSU!", ROBS_CORAL, 32)
+		_add_subtitle("DANIE POPISOWE ROBSA • PODSUMOWANIE", Color("#cbd5e1"), 14)
+		_add_center_image(_tex_robs_win, Vector2(144, 144))
+
+	# Highlighted bonus points card in Robs' coral/gold
+	var pts_card := _make_card(Color("#271d24"), GOLD if completed_all else ROBS_CORAL, 3, 12)
+	_root_vbox.add_child(pts_card)
+	var pbox := _add_card_vbox(pts_card, 4)
+
+	var cap := Label.new()
+	cap.text = "ZDOBYTE PUNKTY BONUSU"
+	cap.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	cap.add_theme_font_size_override("font_size", 13)
+	cap.add_theme_color_override("font_color", Color("#fde68a"))
+	pbox.add_child(cap)
+
+	var big := Label.new()
+	big.text = "+%d PKT" % bonus_points
+	big.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	big.add_theme_font_size_override("font_size", 44)
+	big.add_theme_color_override("font_color", GOLD if completed_all else ROBS_CORAL)
+	big.add_theme_color_override("font_outline_color", Color("#140d10"))
+	big.add_theme_constant_override("outline_size", 6)
+	pbox.add_child(big)
+
+	# Details card
+	var info := _make_card(Color("#1f2d3d"), Color("#3b526b"), 2, 10)
+	info.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_root_vbox.add_child(info)
+	var ibox := _add_card_vbox(info, 10)
+
+	if completed_all:
+		_add_body(ibox, "Wszystkie 4 dania popisowe (Q→A→Z, Z→A→Q, P→L→<, <→L→P) wykonane bezbłędnie!\nDoliczono +400 PKT premii finałowej!", Color("#63e6be"), 15, HORIZONTAL_ALIGNMENT_CENTER)
+	else:
+		_add_body(ibox, "Pomyłka w składniku zakończyła serię bonusową.\nNie straciłeś żadnego serduszka — wszystkie zdobyte punkty zostają w Twoim wyniku!", Color("#f1f5f9"), 15, HORIZONTAL_ALIGNMENT_CENTER)
+
+	_add_stat_row(ibox, "UKOŃCZONE DANIA POPISOWE", "%d / 4" % dishes_done, GOLD, 17)
+	_add_stat_row(ibox, "ŁĄCZNY WYNIK PARTII", "%d PKT" % total_score, ROBS_CORAL, 18)
+	_add_stat_row(ibox, "STRACONE SERDUSZKA", "0 (BEZPIECZNY BONUS!)", Color("#69db7c"), 15)
+
+	var back_btn := _make_button("WRACAM DO GOTOWANIA!", Color("#38a14c"), Color("#184f20"), 20, 66)
+	back_btn.pressed.connect(func() -> void: resume_bonus_requested.emit())
+	_root_vbox.add_child(back_btn)
 
 
 func show_game_over(stats: Dictionary, cooked_counts: Dictionary, cooked_order: Array[String]) -> void:
