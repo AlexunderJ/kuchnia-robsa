@@ -7,6 +7,7 @@ signal resume_pause_requested()
 signal resume_bonus_requested()
 signal restart_requested()
 signal record_renamed(record_id: int, new_name: String)
+signal recipe_mode_changed(new_mode: String)
 
 const ROBS_CORAL := Color("#f06449")
 const ROBS_CORAL_BORDER := Color("#ff8a6b")
@@ -21,6 +22,7 @@ var _tex_heart_full: Texture2D
 var _tex_robs_win: Texture2D
 var _tex_robs_fail: Texture2D
 var _score_store: ScoreStore
+var _recipe_mode: String = Recipes.MODE_ALL
 
 # Full-screen container
 var _bg: ColorRect
@@ -38,10 +40,11 @@ var _leaderboard_tab: String = "top" # "top" | "history"
 var _editing_leaderboard_id: int = -1
 
 
-func setup(ing_textures: Dictionary, tex_heart_full: Texture2D, score_store: ScoreStore = null) -> void:
-	_ing_textures = ing_textures
+func setup(ing_textures: Dictionary, tex_heart_full: Texture2D, score_store: ScoreStore = null, recipe_mode: String = Recipes.MODE_ALL) -> void:
+	_ing_textures = ing_textures.duplicate()
 	_tex_heart_full = tex_heart_full
 	_score_store = score_store
+	_recipe_mode = recipe_mode
 	_tex_robs_win = load("res://assets/sprites/robs_win_3.png")
 	_tex_robs_fail = load("res://assets/sprites/robs_fail_2.png")
 
@@ -70,6 +73,11 @@ func setup(ing_textures: Dictionary, tex_heart_full: Texture2D, score_store: Sco
 
 func get_mode() -> String:
 	return _mode
+
+
+func set_recipe_mode(new_mode: String, active_textures: Dictionary) -> void:
+	_recipe_mode = Recipes.MODE_SERIES if new_mode == Recipes.MODE_SERIES else Recipes.MODE_ALL
+	_ing_textures = active_textures.duplicate()
 
 
 func hide_overlay() -> void:
@@ -101,23 +109,32 @@ func show_start(cooked_counts: Dictionary, cooked_order: Array[String]) -> void:
 	_clear_content()
 
 	# Top title
-	_add_title("KUCHNIA ROBSA", GOLD, 32)
-	_add_subtitle("KAMBUZ STATKU KOSMICZNEGO ECHO3", Color("#94a3b8"), 14)
+	_add_title("KUCHNIA ROBSA", GOLD, 30)
+	_add_subtitle("KAMBUZ STATKU KOSMICZNEGO ECHO3", Color("#94a3b8"), 13)
 
 	# Robs portrait
-	_add_center_image(_tex_robs_win, Vector2(162, 162))
+	_add_center_image(_tex_robs_win, Vector2(116, 116))
 
 	# Clean framed rules card (flexible space so it never clips!)
 	var info_card := _make_card(Color("#1f2d3d"), Color("#3b526b"), 2, 10)
 	info_card.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_root_vbox.add_child(info_card)
 
-	var scroll := _add_scroll_vbox(info_card, 12)
-	_add_body(scroll, "Robs McWovich — 6-macek kucharz i mechanik na statku ECHO3! Gotuj na 6 palnikach jednocześnie, zanim załoga zgłodnieje lub garnki staną w płomieniach.", Color("#f1f5f9"), 15, HORIZONTAL_ALIGNMENT_CENTER)
-	_add_body(scroll, "• Startujesz na 2 palnikach — kolejne odblokujesz po 5, 20, 40, 70 i 100 wydanych daniach.\n• Wybierz garnek i dorzucaj składniki z taśm (dotyk, przeciągnięcie lub klawisze Q/A/Z i P/L/<).\n• Kliknij GOTOWY garnek lub PODAWAJ (Spacja), zanim skończy się czas!\n• Gdy garnek PALI SIĘ — mieszaj kliknięciem albo lej WODĘ.\n• Co 10 nietrafionych składników tracisz serce!", Color("#cbd5e1"), 13, HORIZONTAL_ALIGNMENT_LEFT)
+	var scroll := _add_scroll_vbox(info_card, 10)
+	_add_body(scroll, "Robs McWovich — 6-macek kucharz i mechanik na statku ECHO3! Gotuj na 6 palnikach jednocześnie, zanim załoga zgłodnieje lub garnki staną w płomieniach.", Color("#f1f5f9"), 14, HORIZONTAL_ALIGNMENT_CENTER)
+	_add_body(scroll, "• Startujesz na 2 palnikach — kolejne odblokujesz po 5, 20, 40, 70 i 100 wydanych daniach.\n• Wybierz garnek i dorzucaj składniki z taśm (dotyk, przeciągnięcie lub klawisze Q/A/Z i P/L/<).\n• Kliknij GOTOWY garnek lub PODAWAJ (Spacja), zanim skończy się czas!\n• Gdy garnek PALI SIĘ — mieszaj kliknięciem albo lej WODĘ.\n• Co 10 nietrafionych składników tracisz serce!", Color("#cbd5e1"), 12, HORIZONTAL_ALIGNMENT_LEFT)
+
+	# Recipe Mode Picker + live 8-bit ingredient icon preview!
+	_add_mode_picker_card("start", true)
 
 	# Bottom buttons
-	var play_btn := _make_button("ODPAL PALNIKI!", Color("#38a14c"), Color("#184f20"), 22, 64)
+	var play_btn := _make_button(
+		"ODPAL PALNIKI! (%s)" % ("SERIAL 40" if _recipe_mode == Recipes.MODE_SERIES else "WSZYSTKIE 61"),
+		Color("#38a14c"),
+		Color("#184f20"),
+		20,
+		60
+	)
 	play_btn.pressed.connect(func() -> void: start_requested.emit())
 	_root_vbox.add_child(play_btn)
 
@@ -127,14 +144,15 @@ func show_start(cooked_counts: Dictionary, cooked_order: Array[String]) -> void:
 
 	var total_games := _score_store.get_total_games() if _score_store != null else 0
 	var rec_label := "★ REKORDY (%d)" % total_games if total_games > 0 else "★ REKORDY (TOP 10)"
-	var records_btn := _make_button(rec_label, Color("#2f4966"), GOLD, 14, 50)
+	var records_btn := _make_button(rec_label, Color("#2f4966"), GOLD, 14, 48)
 	records_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	records_btn.pressed.connect(func() -> void: show_leaderboard("start", "top"))
 	sub_row.add_child(records_btn)
 
-	var book_btn := _make_button("PRZEPISY (%d)" % Recipes.DISHES.size(), Color("#33475e"), Color("#1b2633"), 14, 50)
+	var book_count := Recipes.get_series_count() if _recipe_mode == Recipes.MODE_SERIES else Recipes.get_all_cookbook_dishes(Recipes.MODE_ALL).size()
+	var book_btn := _make_button("PRZEPISY (%d)" % book_count, Color("#33475e"), Color("#1b2633"), 14, 48)
 	book_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	book_btn.pressed.connect(func() -> void: show_cookbook("start", "all"))
+	book_btn.pressed.connect(func() -> void: show_cookbook("start", "series" if _recipe_mode == Recipes.MODE_SERIES else "all"))
 	sub_row.add_child(book_btn)
 
 
@@ -148,7 +166,8 @@ func show_pause(stats: Dictionary, cooked_counts: Dictionary, cooked_order: Arra
 	_clear_content()
 
 	_add_title("PAUZA", GOLD, 34)
-	_add_subtitle("PALNIKI WSTRZYMANE • STATEK ECHO3", Color("#94a3b8"), 14)
+	var mode_txt := "TYLKO Z SERIALU (40)" if _recipe_mode == Recipes.MODE_SERIES else "WSZYSTKIE PRZEPISY (61)"
+	_add_subtitle("PALNIKI WSTRZYMANE • TRYB: %s" % mode_txt, Color("#94a3b8"), 13)
 
 	_add_center_image(_tex_robs_win, Vector2(128, 128))
 
@@ -179,7 +198,7 @@ func show_pause(stats: Dictionary, cooked_counts: Dictionary, cooked_order: Arra
 
 	var book_btn := _make_button("PRZEPISY (%d)" % _last_cooked_order.size(), Color("#33475e"), Color("#1b2633"), 14, 50)
 	book_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	book_btn.pressed.connect(func() -> void: show_cookbook("pause", "run" if not _last_cooked_order.is_empty() else "all"))
+	book_btn.pressed.connect(func() -> void: show_cookbook("pause", "run" if not _last_cooked_order.is_empty() else ("series" if _recipe_mode == Recipes.MODE_SERIES else "all")))
 	sub_row.add_child(book_btn)
 
 	var restart_btn := _make_button("ZACZNIJ OD NOWA", Color("#9c4221"), Color("#521d0c"), 16, 48)
@@ -366,23 +385,26 @@ func show_game_over(stats: Dictionary, cooked_counts: Dictionary, cooked_order: 
 	_add_stat_row(st_scroll, "SPALONE GARNKI", "%d" % int(stats.get("pots_burnt", 0)), Color("#ffa94d"), 16)
 	_add_stat_row(st_scroll, "NIETRAFIONE SKŁADNIKI", "%d" % int(stats.get("wrong_ingredients", 0)), Color("#e2e8f0"), 15)
 
+	# Compact recipe mode toggle right before next run
+	_add_mode_picker_card("game_over", false)
+
 	# Bottom buttons (guaranteed never overlapped by text!)
 	var action_row := HBoxContainer.new()
 	action_row.add_theme_constant_override("separation", 10)
 	_root_vbox.add_child(action_row)
 
-	var records_btn := _make_button("★ TABELA REKORDÓW", Color("#2f4966"), GOLD, 14, 50)
+	var records_btn := _make_button("★ TABELA REKORDÓW", Color("#2f4966"), GOLD, 14, 48)
 	records_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	records_btn.pressed.connect(func() -> void: show_leaderboard("game_over", "top"))
 	action_row.add_child(records_btn)
 
 	var cooked_unique := _last_cooked_order.size()
-	var list_btn := _make_button("DANIA I PRZEPISY (%d)" % cooked_unique, Color("#33475e"), Color("#1b2633"), 13, 50)
+	var list_btn := _make_button("DANIA I PRZEPISY (%d)" % cooked_unique, Color("#33475e"), Color("#1b2633"), 13, 48)
 	list_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	list_btn.pressed.connect(func() -> void: show_cookbook("game_over", "run" if cooked_unique > 0 else "all"))
+	list_btn.pressed.connect(func() -> void: show_cookbook("game_over", "run" if cooked_unique > 0 else ("series" if _recipe_mode == Recipes.MODE_SERIES else "all")))
 	action_row.add_child(list_btn)
 
-	var retry_btn := _make_button("GOTUJ PONOWNIE!", Color("#38a14c"), Color("#184f20"), 21, 60)
+	var retry_btn := _make_button("GOTUJ PONOWNIE!", Color("#38a14c"), Color("#184f20"), 20, 56)
 	retry_btn.pressed.connect(func() -> void: restart_requested.emit())
 	_root_vbox.add_child(retry_btn)
 
@@ -631,8 +653,11 @@ func _add_leaderboard_card(parent: VBoxContainer, rec: Dictionary) -> void:
 	title_col.add_theme_constant_override("separation", 1)
 	top.add_child(title_col)
 
+	var rec_mode := str(rec.get("recipe_mode", Recipes.MODE_ALL))
+	var mode_badge := " [SERIAL]" if rec_mode == Recipes.MODE_SERIES else ""
+
 	var name_lbl := Label.new()
-	name_lbl.text = display_name + ("  [NOWY]" if is_current else "")
+	name_lbl.text = display_name + mode_badge + ("  [NOWY]" if is_current else "")
 	name_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	name_lbl.add_theme_font_size_override("font_size", 14)
 	name_lbl.add_theme_color_override("font_color", GOLD if rank == 1 else Color("#f8fafc"))
@@ -765,27 +790,37 @@ func show_cookbook(return_to: String, tab: String = "run") -> void:
 
 	_add_title("KSIĘGA PRZEPISÓW ECHO3", GOLD, 24)
 
-	# Tab switcher: WYKONANE W PARTII vs CAŁA BAZA PRZEPISÓW
+	# Tab switcher: WYKONANE W PARTII vs TYLKO SERIAL (40) vs WSZYSTKIE
 	var tabs := HBoxContainer.new()
-	tabs.add_theme_constant_override("separation", 10)
+	tabs.add_theme_constant_override("separation", 6)
 	_root_vbox.add_child(tabs)
 
 	var run_tab_btn := _make_button(
-		"WYKONANE W PARTII (%d)" % _last_cooked_order.size(),
+		"W PARTII (%d)" % _last_cooked_order.size(),
 		ROBS_CORAL if _cookbook_tab == "run" else Color("#28384a"),
 		GOLD if _cookbook_tab == "run" else Color("#1b2633"),
-		13, 44
+		12, 42
 	)
 	run_tab_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	run_tab_btn.pressed.connect(func() -> void: show_cookbook(_return_mode, "run"))
 	tabs.add_child(run_tab_btn)
 
-	var all_dishes := Recipes.get_all_cookbook_dishes()
+	var series_tab_btn := _make_button(
+		"★ SERIAL (%d)" % Recipes.get_series_count(),
+		ROBS_CORAL if _cookbook_tab == "series" else Color("#28384a"),
+		GOLD if _cookbook_tab == "series" else Color("#1b2633"),
+		12, 42
+	)
+	series_tab_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	series_tab_btn.pressed.connect(func() -> void: show_cookbook(_return_mode, "series"))
+	tabs.add_child(series_tab_btn)
+
+	var all_dishes := Recipes.get_all_cookbook_dishes(Recipes.MODE_ALL)
 	var all_tab_btn := _make_button(
-		"BAZA PRZEPISÓW (%d)" % all_dishes.size(),
+		"WSZYSTKIE (%d)" % all_dishes.size(),
 		ROBS_CORAL if _cookbook_tab == "all" else Color("#28384a"),
 		GOLD if _cookbook_tab == "all" else Color("#1b2633"),
-		13, 44
+		12, 42
 	)
 	all_tab_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	all_tab_btn.pressed.connect(func() -> void: show_cookbook(_return_mode, "all"))
@@ -800,13 +835,17 @@ func show_cookbook(return_to: String, tab: String = "run") -> void:
 
 	if _cookbook_tab == "run":
 		if _last_cooked_order.is_empty():
-			_add_body(list_vbox, "W tej partii nie wydano jeszcze żadnego dania.\nPrzełącz zakładkę na „BAZA PRZEPISÓW”, aby przejrzeć wszystkie receptury Robsa!", Color("#cbd5e1"), 15, HORIZONTAL_ALIGNMENT_CENTER)
+			_add_body(list_vbox, "W tej partii nie wydano jeszcze żadnego dania.\nPrzełącz zakładkę na „★ SERIAL (40)” lub „WSZYSTKIE”, aby przejrzeć wszystkie receptury Robsa!", Color("#cbd5e1"), 15, HORIZONTAL_ALIGNMENT_CENTER)
 		else:
 			for dish_id in _last_cooked_order:
 				var dish := Recipes.get_dish_by_id(dish_id)
 				if not dish.is_empty():
 					var cnt := int(_last_cooked_counts.get(dish_id, 1))
 					_add_recipe_card(list_vbox, dish, cnt)
+	elif _cookbook_tab == "series":
+		for dish in Recipes.SERIES_DISHES:
+			var cnt := int(_last_cooked_counts.get(str(dish["id"]), 0))
+			_add_recipe_card(list_vbox, dish, cnt)
 	else:
 		for dish in all_dishes:
 			var cnt := int(_last_cooked_counts.get(str(dish["id"]), 0))
@@ -832,9 +871,11 @@ func _on_subscreen_back() -> void:
 
 func _add_recipe_card(parent: VBoxContainer, dish: Dictionary, cooked_count: int) -> void:
 	var is_bonus := bool(dish.get("bonus", false))
+	var is_series := str(dish.get("source", "")) == "series"
+	var ep := str(dish.get("episode", ""))
 	var card := _make_card(
-		Color("#fff6d6") if is_bonus else Color("#f4ebd0"),
-		Color("#e09f00") if is_bonus else Color("#6b563c"),
+		Color("#fff6d6") if is_bonus else (Color("#eef8f4") if is_series else Color("#f4ebd0")),
+		Color("#e09f00") if is_bonus else (Color("#2b8a78") if is_series else Color("#6b563c")),
 		3 if is_bonus else 2,
 		8
 	)
@@ -847,11 +888,12 @@ func _add_recipe_card(parent: VBoxContainer, dish: Dictionary, cooked_count: int
 	vbox.add_child(top)
 
 	var name_lbl := Label.new()
-	name_lbl.text = ("★ " if is_bonus else "") + str(dish["name"])
+	var prefix := "★ " if is_bonus else ("[%s] " % ep if ep != "" else "")
+	name_lbl.text = prefix + str(dish["name"])
 	name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	name_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	name_lbl.add_theme_font_size_override("font_size", 15)
-	name_lbl.add_theme_color_override("font_color", Color("#7c2d12") if is_bonus else Color("#1e293b"))
+	name_lbl.add_theme_font_size_override("font_size", 14)
+	name_lbl.add_theme_color_override("font_color", Color("#7c2d12") if is_bonus else (Color("#0f3d36") if is_series else Color("#1e293b")))
 	top.add_child(name_lbl)
 
 	var badge := Label.new()
@@ -861,10 +903,13 @@ func _add_recipe_card(parent: VBoxContainer, dish: Dictionary, cooked_count: int
 	elif is_bonus:
 		badge.text = "★ BONUS • %d PKT" % int(dish["points"])
 		badge.add_theme_color_override("font_color", Color("#b45309"))
+	elif is_series:
+		badge.text = "SERIAL • POZ.%d • %d" % [int(dish["tier"]), int(dish["points"])]
+		badge.add_theme_color_override("font_color", Color("#0f766e"))
 	else:
 		badge.text = "POZ. %d • %d PKT" % [int(dish["tier"]), int(dish["points"])]
 		badge.add_theme_color_override("font_color", Color("#9a3412"))
-	badge.add_theme_font_size_override("font_size", 12)
+	badge.add_theme_font_size_override("font_size", 11)
 	top.add_child(badge)
 
 	# Funny ECHO3 description
@@ -903,6 +948,103 @@ func _add_recipe_card(parent: VBoxContainer, dish: Dictionary, cooked_count: int
 			arr.add_theme_color_override("font_color", Color("#6c584c"))
 			arr.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 			strip.add_child(arr)
+
+
+func _add_mode_picker_card(screen: String, show_preview: bool) -> void:
+	var is_series := _recipe_mode == Recipes.MODE_SERIES
+	var card := _make_card(
+		Color("#1b2e33") if is_series else Color("#1c2838"),
+		Color("#2dd4bf") if is_series else Color("#3b526b"),
+		2,
+		10
+	)
+	_root_vbox.add_child(card)
+	var box := _add_card_vbox(card, 6)
+
+	var cap := Label.new()
+	cap.text = "TRYB PRZEPISÓW (WYBIERZ PRZED GRĄ):"
+	cap.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	cap.add_theme_font_size_override("font_size", 11)
+	cap.add_theme_color_override("font_color", Color("#5eead4") if is_series else Color("#94a3b8"))
+	box.add_child(cap)
+
+	var btn_row := HBoxContainer.new()
+	btn_row.add_theme_constant_override("separation", 8)
+	box.add_child(btn_row)
+
+	var series_btn := _make_button(
+		"★ TYLKO Z SERIALU (%d)" % Recipes.get_series_count(),
+		ROBS_CORAL if is_series else Color("#28384a"),
+		GOLD if is_series else Color("#1b2633"),
+		12,
+		40 if show_preview else 36
+	)
+	series_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	series_btn.pressed.connect(func() -> void: _on_mode_button_pressed(Recipes.MODE_SERIES, screen))
+	btn_row.add_child(series_btn)
+
+	var all_btn := _make_button(
+		"WSZYSTKIE PRZEPISY (%d)" % Recipes.get_total_count(),
+		ROBS_CORAL if not is_series else Color("#28384a"),
+		GOLD if not is_series else Color("#1b2633"),
+		12,
+		40 if show_preview else 36
+	)
+	all_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	all_btn.pressed.connect(func() -> void: _on_mode_button_pressed(Recipes.MODE_ALL, screen))
+	btn_row.add_child(all_btn)
+
+	if show_preview:
+		# Show live strip of the 6 active 8-bit ingredient icons!
+		var preview_center := CenterContainer.new()
+		box.add_child(preview_center)
+
+		var icon_strip := HBoxContainer.new()
+		icon_strip.add_theme_constant_override("separation", 6)
+		preview_center.add_child(icon_strip)
+
+		var all_ings: Array[String] = []
+		for ing_id in Recipes.LEFT_ORDER:
+			all_ings.append(ing_id)
+		for ing_id in Recipes.RIGHT_ORDER:
+			all_ings.append(ing_id)
+
+		for ing_id in all_ings:
+			var info := Recipes.get_ingredient(ing_id)
+			var slot := PanelContainer.new()
+			slot.custom_minimum_size = Vector2(36, 36)
+			slot.add_theme_stylebox_override("panel", _make_box(info["bg"], info["color"], 2, 6))
+			var tex := TextureRect.new()
+			tex.texture = _ing_textures.get(ing_id)
+			tex.custom_minimum_size = Vector2(28, 28)
+			tex.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			tex.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			slot.add_child(tex)
+			icon_strip.add_child(slot)
+
+		var hint := Label.new()
+		if is_series:
+			hint.text = "★ 40 potraw Robsa z serialu ECHO3 + NOWE 8-bitowe ikony składników!"
+			hint.add_theme_color_override("font_color", GOLD)
+		else:
+			hint.text = "Komplet: 40 potraw z serialu ECHO3 + 21 klasycznych przepisów gry."
+			hint.add_theme_color_override("font_color", Color("#cbd5e1"))
+		hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		hint.add_theme_font_size_override("font_size", 11)
+		box.add_child(hint)
+
+
+func _on_mode_button_pressed(new_mode: String, screen: String) -> void:
+	if _recipe_mode == new_mode:
+		return
+	_recipe_mode = new_mode
+	recipe_mode_changed.emit(new_mode)
+	if screen == "game_over":
+		var rec := _score_store.get_record_by_id(_last_record_id) if (_score_store != null and _last_record_id > 0) else {}
+		show_game_over(_last_summary, _last_cooked_counts, _last_cooked_order, rec, _last_record_rank)
+	else:
+		show_start(_last_cooked_counts, _last_cooked_order)
 
 
 func _clear_content() -> void:

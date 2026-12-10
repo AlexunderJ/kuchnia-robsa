@@ -24,7 +24,11 @@ var _robs: RobsChef
 var _score_store: ScoreStore
 var _pots: Array[PotStation] = []
 var _ing_buttons: Dictionary = {}
+var _ing_icon_rects: Dictionary = {}
 var _ing_textures: Dictionary = {}
+var _ing_textures_classic: Dictionary = {}
+var _ing_textures_series: Dictionary = {}
+var _recipe_mode: String = Recipes.MODE_ALL
 var _tex_heart_full: Texture2D
 var _tex_heart_empty: Texture2D
 
@@ -111,7 +115,8 @@ var _overlays: GameOverlays
 func _ready() -> void:
 	randomize()
 	for ing_id in Recipes.INGREDIENTS.keys():
-		_ing_textures[ing_id] = load(Recipes.INGREDIENTS[ing_id]["icon"])
+		_ing_textures_classic[ing_id] = load(Recipes.INGREDIENTS[ing_id]["icon"])
+		_ing_textures_series[ing_id] = load(Recipes.INGREDIENTS[ing_id]["series_icon"])
 	_tex_heart_full = _make_pixel_heart(true)
 	_tex_heart_empty = _make_pixel_heart(false)
 
@@ -121,9 +126,12 @@ func _ready() -> void:
 	_score_store = ScoreStore.new()
 	_score_store.load_records()
 	_best_score = _score_store.get_best_score()
+	_recipe_mode = _score_store.get_preferred_mode()
+	_ing_textures = _ing_textures_series.duplicate() if _recipe_mode == Recipes.MODE_SERIES else _ing_textures_classic.duplicate()
 
 	_build_world()
 	_build_ui()
+	_apply_recipe_mode_visuals()
 	_sync_unlocked_burners()
 	_show_start_overlay()
 
@@ -546,12 +554,13 @@ func _build_ui() -> void:
 
 	# 7. Full-screen Overlays (Start, Pause, Level Up Crew Comm, Game Over Summary, Recipe Cookbook, High Scores)
 	_overlays = GameOverlays.new()
-	_overlays.setup(_ing_textures, _tex_heart_full, _score_store)
+	_overlays.setup(_ing_textures, _tex_heart_full, _score_store, _recipe_mode)
 	_overlays.start_requested.connect(_start_new_game)
 	_overlays.resume_level_requested.connect(_resume_after_level_up)
 	_overlays.resume_pause_requested.connect(_resume_from_pause)
 	_overlays.resume_bonus_requested.connect(_resume_from_bonus_summary)
 	_overlays.restart_requested.connect(_start_new_game)
+	_overlays.recipe_mode_changed.connect(_on_recipe_mode_changed)
 	root.add_child(_overlays)
 
 
@@ -602,6 +611,37 @@ func _create_ingredient_button(parent: Control, ing_id: String, pos: Vector2, _i
 	# Support BOTH quick tap AND drag-and-drop onto any pot!
 	btn.gui_input.connect(func(event: InputEvent) -> void: _on_ingredient_gui_input(ing_id, event))
 	_ing_buttons[ing_id] = btn
+	_ing_icon_rects[ing_id] = icon
+
+
+func _default_header_text() -> String:
+	return "KUCHNIA ROBSA • SERIAL (40)" if _recipe_mode == Recipes.MODE_SERIES else "KUCHNIA ROBSA • ECHO3"
+
+
+func _default_header_color() -> Color:
+	return Color("#5eead4") if _recipe_mode == Recipes.MODE_SERIES else Color("#f8f9fa")
+
+
+func _on_recipe_mode_changed(new_mode: String) -> void:
+	_recipe_mode = Recipes.MODE_SERIES if new_mode == Recipes.MODE_SERIES else Recipes.MODE_ALL
+	if _score_store != null:
+		_score_store.set_preferred_mode(_recipe_mode)
+	_apply_recipe_mode_visuals()
+
+
+func _apply_recipe_mode_visuals() -> void:
+	_ing_textures = _ing_textures_series.duplicate() if _recipe_mode == Recipes.MODE_SERIES else _ing_textures_classic.duplicate()
+	for ing_id in _ing_icon_rects.keys():
+		var rect: TextureRect = _ing_icon_rects[ing_id]
+		if rect != null:
+			rect.texture = _ing_textures[ing_id]
+	for pot in _pots:
+		pot.set_ingredient_textures(_ing_textures)
+	if _overlays != null:
+		_overlays.set_recipe_mode(_recipe_mode, _ing_textures)
+	if _header_title != null and not _bonus_mode:
+		_header_title.text = _default_header_text()
+		_header_title.add_theme_color_override("font_color", _default_header_color())
 
 
 func _on_ingredient_gui_input(ing_id: String, event: InputEvent) -> void:
@@ -707,6 +747,7 @@ func _input(event: InputEvent) -> void:
 
 func _collect_run_stats() -> Dictionary:
 	return {
+		"recipe_mode": _recipe_mode,
 		"score": _score,
 		"best_score": maxi(_best_score, _score),
 		"level": _level,
@@ -796,7 +837,7 @@ func _resume_after_level_up() -> void:
 		pot.clear_pot()
 		pot.paused = true
 
-	_next_recipe = Recipes.pick_recipe(_level)
+	_next_recipe = Recipes.pick_recipe(_level, "", _recipe_mode)
 	var initial_orders := mini(_max_active_pots(), 3)
 	for i in initial_orders:
 		_spawn_order_into_pot(i)
@@ -841,8 +882,8 @@ func _start_new_game() -> void:
 	_bonus_banner_timer = 0.0
 	_bonus_input_lock = 0.0
 	_bonus_banner.visible = false
-	_header_title.text = "KUCHNIA ROBSA • ECHO3"
-	_header_title.add_theme_color_override("font_color", Color("#f8f9fa"))
+	_header_title.text = _default_header_text()
+	_header_title.add_theme_color_override("font_color", _default_header_color())
 	_level = 1
 	_lives = _max_lives
 	_spawn_timer = 0.4
@@ -856,7 +897,7 @@ func _start_new_game() -> void:
 		pot.clear_pot()
 		pot.paused = true
 
-	_next_recipe = Recipes.pick_recipe(_level)
+	_next_recipe = Recipes.pick_recipe(_level, "", _recipe_mode)
 	# Level 1 starts with 2 active burners (#1 and #2); timers start on FIRST ingredient click!
 	_spawn_order_into_pot(0)
 	_spawn_order_into_pot(1)
@@ -1011,9 +1052,9 @@ func _process(delta: float) -> void:
 func _spawn_order_into_pot(pot_idx: int) -> void:
 	var dish := _next_recipe.duplicate(true)
 	if dish.is_empty():
-		dish = Recipes.pick_recipe(_level)
+		dish = Recipes.pick_recipe(_level, "", _recipe_mode)
 	_pots[pot_idx].assign_recipe(dish, _level)
-	_next_recipe = Recipes.pick_recipe(_level, str(dish["name"]))
+	_next_recipe = Recipes.pick_recipe(_level, str(dish["name"]), _recipe_mode)
 	_update_hud()
 
 
@@ -1291,8 +1332,8 @@ func _end_bonus_mode(completed_all: bool) -> void:
 	_playing = false
 	_bonus_banner.visible = false
 	_bonus_banner_timer = 0.0
-	_header_title.text = "KUCHNIA ROBSA • ECHO3"
-	_header_title.add_theme_color_override("font_color", Color("#f8f9fa"))
+	_header_title.text = _default_header_text()
+	_header_title.add_theme_color_override("font_color", _default_header_color())
 	_set_all_pots_paused(true)
 	_sfx.pause_music()
 	_sfx.set_burning_count(0)

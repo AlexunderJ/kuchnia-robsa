@@ -67,6 +67,12 @@ func _ready() -> void:
 	_refresh_visuals()
 
 
+func set_ingredient_textures(tex_map: Dictionary) -> void:
+	_ing_textures = tex_map.duplicate()
+	if is_node_ready():
+		_refresh_visuals()
+
+
 func _build_visuals() -> void:
 	# Subtle selection highlight under burner
 	_selection_ring = ColorRect.new()

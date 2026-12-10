@@ -8,11 +8,13 @@ const MAX_NAME_LEN := 28
 
 var _records: Array[Dictionary] = []
 var _next_id: int = 1
+var _preferred_mode: String = Recipes.MODE_ALL
 
 
 func load_records() -> void:
 	_records.clear()
 	_next_id = 1
+	_preferred_mode = Recipes.MODE_ALL
 
 	var raw_json := ""
 	if OS.has_feature("web"):
@@ -28,6 +30,8 @@ func load_records() -> void:
 		return
 
 	var data: Dictionary = parsed
+	var saved_mode := str(data.get("preferred_mode", Recipes.MODE_ALL))
+	_preferred_mode = Recipes.MODE_SERIES if saved_mode == Recipes.MODE_SERIES else Recipes.MODE_ALL
 	var raw_list: Variant = data.get("records", [])
 	if typeof(raw_list) == TYPE_ARRAY:
 		var max_seen_id := 0
@@ -43,12 +47,22 @@ func save_records() -> void:
 	var payload := {
 		"version": 1,
 		"next_id": _next_id,
+		"preferred_mode": _preferred_mode,
 		"records": _records,
 	}
 	var json_str := JSON.stringify(payload)
 	if OS.has_feature("web"):
 		_web_save_json(json_str)
 	_file_save_json(json_str)
+
+
+func get_preferred_mode() -> String:
+	return _preferred_mode
+
+
+func set_preferred_mode(mode: String) -> void:
+	_preferred_mode = Recipes.MODE_SERIES if mode == Recipes.MODE_SERIES else Recipes.MODE_ALL
+	save_records()
 
 
 func add_run(stats: Dictionary) -> Dictionary:
@@ -61,6 +75,7 @@ func add_run(stats: Dictionary) -> Dictionary:
 		"name": "", # Empty means display date_str by default
 		"date": date_str,
 		"timestamp": int(Time.get_unix_time_from_system()),
+		"recipe_mode": str(stats.get("recipe_mode", Recipes.MODE_ALL)),
 		"score": int(stats.get("score", 0)),
 		"level": int(stats.get("level", 1)),
 		"burners": int(stats.get("burners", 2)),
@@ -189,6 +204,7 @@ func _normalize_record(item: Dictionary) -> Dictionary:
 		"name": str(item.get("name", "")).strip_edges(),
 		"date": str(item.get("date", "")),
 		"timestamp": int(item.get("timestamp", 0)),
+		"recipe_mode": str(item.get("recipe_mode", Recipes.MODE_ALL)),
 		"score": int(item.get("score", 0)),
 		"level": int(item.get("level", 1)),
 		"burners": int(item.get("burners", 2)),
